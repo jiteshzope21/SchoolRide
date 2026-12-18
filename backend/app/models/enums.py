@@ -9,6 +9,7 @@ class UserRole(str, Enum):
 
 class AccountStatus(str, Enum):
     ACTIVE = "ACTIVE"
+    PENDING_ACTIVATION = "PENDING_ACTIVATION"
     INACTIVE = "INACTIVE"
     SUSPENDED = "SUSPENDED"
 
@@ -42,6 +43,7 @@ class TripStatus(str, Enum):
 
 class AttendanceStatus(str, Enum):
     EXPECTED = "EXPECTED"
+    NOT_EXPECTED = "NOT_EXPECTED"
     BOARDED = "BOARDED"
     DROPPED_OFF = "DROPPED_OFF"
     ABSENT = "ABSENT"
@@ -136,4 +138,21 @@ class StopType(str, Enum):
 
 class AllocationStatus(str, Enum):
     ACTIVE = "ACTIVE"
+    SUSPENDED = "SUSPENDED"
     INACTIVE = "INACTIVE"
+
+
+class RecurrencePattern(str, Enum):
+    SCHOOL_WORKING_DAY = "SCHOOL_WORKING_DAY"
+    MON_FRI = "MON_FRI"
+    MON_SAT = "MON_SAT"
+    EVERY_DAY = "EVERY_DAY"
+    WEEKENDS = "WEEKENDS"
+    CUSTOM = "CUSTOM"
+
+
+class CalendarEventType(str, Enum):
+    HOLIDAY = "HOLIDAY"
+    VACATION = "VACATION"
+    SPECIAL_WORKING_DAY = "SPECIAL_WORKING_DAY"
+    CLOSURE = "CLOSURE"

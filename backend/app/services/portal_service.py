@@ -86,12 +86,34 @@ async def get_driver_students(user: UserMeOut) -> list[dict]:
             continue
         m_stop = await db.route_stops.find_one({"_id": al["morning_stop_id"]}) if al.get("morning_stop_id") else None
         a_stop = await db.route_stops.find_one({"_id": al["afternoon_stop_id"]}) if al.get("afternoon_stop_id") else None
+        pickups_cursor = db.authorized_pickups.find(
+            {"school_id": sid, "student_id": st["_id"], "status": "APPROVED"}
+        )
+        today_iso = datetime.now(timezone.utc).date().isoformat()
+        auth_pickups = []
+        async for pk in pickups_cursor:
+            if not pk.get("is_permanent"):
+                if pk.get("valid_from") and pk["valid_from"] > today_iso:
+                    continue
+                if pk.get("valid_until") and pk["valid_until"] < today_iso:
+                    continue
+            auth_pickups.append(
+                {
+                    "id": str(pk["_id"]),
+                    "full_name": pk["full_name"],
+                    "relationship": pk["relationship"],
+                    "contact_number": pk["contact_number"],
+                    "is_permanent": bool(pk.get("is_permanent", False)),
+                }
+            )
+
         results.append(
             {
                 "student_id": str(st["_id"]),
                 "full_name": st["full_name"],
                 "class_name": st["class_name"],
                 "division": st["division"],
+                "authorized_pickups": auth_pickups,
                 "morning_stop": {
                     "id": str(m_stop["_id"]),
                     "stop_name": m_stop["stop_name"],
@@ -265,6 +287,11 @@ async def _get_child_transport_detail(db, sid: ObjectId, st_oid: ObjectId, expos
             eta_obj = await eta_service.compute_trip_eta(db, active_trip, live_location)
             eta_out = eta_obj.model_dump(mode="json")
 
+    today_str = datetime.now(timezone.utc).date().isoformat()
+    today_intent_doc = await db.transport_intentions.find_one(
+        {"school_id": sid, "student_id": st_oid, "date": today_str}
+    )
+
     return {
         "allocation_id": str(alloc["_id"]),
         "allocation_status": alloc["allocation_status"],
@@ -320,4 +347,9 @@ async def _get_child_transport_detail(db, sid: ObjectId, st_oid: ObjectId, expos
         "live_location": live_location,
         "eta": eta_out,
         "attendance": child_attendance,
+        "today_intention": {
+            "date": today_str,
+            "intention": today_intent_doc["intention"] if today_intent_doc else "BOTH",
+            "reason": today_intent_doc.get("reason") if today_intent_doc else None,
+        },
     }

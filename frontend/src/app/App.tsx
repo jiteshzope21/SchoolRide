@@ -7,6 +7,7 @@ import { AdminLayout } from '../layouts/AdminLayout';
 import { LandingPage } from '../pages/auth/LandingPage';
 import { RoleLoginPage } from '../pages/auth/RoleLoginPage';
 import { ChangePasswordPage } from '../pages/auth/ChangePasswordPage';
+import { ActivateAccountPage } from '../pages/auth/ActivateAccountPage';
 import { AdminOverviewPage } from '../pages/admin/AdminOverviewPage';
 import { StudentsPage } from '../pages/admin/StudentsPage';
 import { ParentsPage } from '../pages/admin/ParentsPage';
@@ -20,7 +21,7 @@ import { TripPlanningPage } from '../pages/admin/TripPlanningPage';
 import { EmergenciesPage } from '../pages/admin/EmergenciesPage';
 import { AnalyticsReportsPage } from '../pages/admin/AnalyticsReportsPage';
 import { NotificationsPage } from '../pages/admin/NotificationsPage';
-import { PhasePlaceholderPage } from '../pages/admin/PhasePlaceholderPage';
+import { MaintenancePage } from '../pages/admin/MaintenancePage';
 import { DriverPortalPage } from '../pages/driver/DriverPortalPage';
 import { ParentPortalPage } from '../pages/parent/ParentPortalPage';
 
@@ -34,6 +35,7 @@ export const App: React.FC = () => {
             <Route path="/login/admin" element={<RoleLoginPage role="SCHOOL_ADMIN" />} />
             <Route path="/login/parent" element={<RoleLoginPage role="PARENT" />} />
             <Route path="/login/driver" element={<RoleLoginPage role="DRIVER" />} />
+            <Route path="/activate-account" element={<ActivateAccountPage />} />
             <Route path="/change-password" element={<ChangePasswordPage />} />
 
             <Route
@@ -56,16 +58,7 @@ export const App: React.FC = () => {
               <Route path="emergencies" element={<EmergenciesPage />} />
               <Route path="daily-logs" element={<AnalyticsReportsPage />} />
               <Route path="notifications" element={<NotificationsPage />} />
-              <Route
-                path="maintenance"
-                element={
-                  <PhasePlaceholderPage
-                    title="Vehicle Maintenance & Document Alerts"
-                    phase="Phase 3"
-                    description="Extended preventive maintenance scheduling can be enabled in a future operational release."
-                  />
-                }
-              />
+              <Route path="maintenance" element={<MaintenancePage />} />
               <Route path="settings" element={<SchoolSettingsPage />} />
             </Route>
 

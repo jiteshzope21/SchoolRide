@@ -15,10 +15,13 @@ import {
   WifiOff,
   AlertTriangle,
   ShieldAlert,
+  ClipboardCheck,
+  UserCheck,
 } from 'lucide-react';
 import { api, extractErrorMessage } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import { useTrackingSocket } from '../../hooks/useTrackingSocket';
 import { PaginatedResponse, RouteItem, Trip, TripAttendance } from '../../types';
 import { EmptyState, ErrorState, LoadingSkeleton, Modal, StatusBadge } from '../../components/UI';
 import { MapMarkerItem, SchoolMap } from '../../components/maps/SchoolMap';
@@ -74,6 +77,19 @@ export const DriverPortalPage: React.FC = () => {
   const [sosDesc, setSosDesc] = useState('');
   const [sosStatus, setSosStatus] = useState<string | null>(null);
   const [submittingSos, setSubmittingSos] = useState(false);
+  const [myEmergencies, setMyEmergencies] = useState<Array<{ id: string; category: string; status: string; resolution_notes?: string; created_at: string }>>([]);
+  const [studentPickups, setStudentPickups] = useState<Record<string, Array<{ id: string; full_name: string; relationship: string; contact_number: string }>>>({});
+  const [checklistOpen, setChecklistOpen] = useState(false);
+  const [checklist, setChecklist] = useState({
+    brakes_ok: true,
+    lights_ok: true,
+    tires_ok: true,
+    first_aid_kit_ok: true,
+    fire_extinguisher_ok: true,
+    gps_device_ok: true,
+    notes: '',
+  });
+  const [savingChecklist, setSavingChecklist] = useState(false);
 
   const loadTripsAndAttendance = useCallback(async () => {
     const tRes = await api.get<PaginatedResponse<Trip>>('/trips', { params: { page: 1, page_size: 20 } });
@@ -95,8 +111,19 @@ export const DriverPortalPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [dRes] = await Promise.all([api.get<DriverDashboardData>('/driver/dashboard'), loadTripsAndAttendance()]);
+      const [dRes, emRes, stRes] = await Promise.all([
+        api.get<DriverDashboardData>('/driver/dashboard'),
+        api.get<PaginatedResponse<{ id: string; category: string; status: string; resolution_notes?: string; created_at: string }>>('/emergencies'),
+        api.get<{ items: Array<{ student_id: string; authorized_pickups?: Array<{ id: string; full_name: string; relationship: string; contact_number: string }> }> }>('/driver/my-students'),
+        loadTripsAndAttendance(),
+      ]);
       setData(dRes.data);
+      setMyEmergencies(emRes.data.items || []);
+      const pkMap: Record<string, Array<{ id: string; full_name: string; relationship: string; contact_number: string }>> = {};
+      (stRes.data.items || []).forEach((s) => {
+        if (s.authorized_pickups?.length) pkMap[s.student_id] = s.authorized_pickups;
+      });
+      setStudentPickups(pkMap);
     } catch (err) {
       setError(extractErrorMessage(err));
     } finally {
@@ -254,6 +281,30 @@ export const DriverPortalPage: React.FC = () => {
     }
   };
 
+  useTrackingSocket(Boolean(data), (msg) => {
+    if (msg.type === 'EMERGENCY_UPDATE' || msg.type === 'TRIP_EVENT') {
+      loadData();
+    }
+  });
+
+  const handleSubmitChecklist = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTrip) return;
+    setSavingChecklist(true);
+    try {
+      await api.post(`/trips/${activeTrip.id}/checklist`, {
+        ...checklist,
+        notes: checklist.notes || null,
+      });
+      showToast('Pre-trip safety checklist completed');
+      setChecklistOpen(false);
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    } finally {
+      setSavingChecklist(false);
+    }
+  };
+
   const handleLogout = async () => {
     setGpsEnabled(false);
     await logout();
@@ -404,6 +455,38 @@ export const DriverPortalPage: React.FC = () => {
               <EmptyState title="No active or upcoming trips" description="Trips scheduled for you by school administration will appear here." />
             )}
 
+            {activeTrip && (activeTrip.status === 'SCHEDULED' || activeTrip.status === 'READY') && (
+              <div className="rounded-2xl bg-white p-4 border border-slate-200 shadow-sm flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-bold text-slate-900">Pre-Trip Safety Checklist</div>
+                  <div className="text-xs text-slate-500">Complete vehicle safety inspection before starting trip (stationary only).</div>
+                </div>
+                <button
+                  onClick={() => setChecklistOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-700 shrink-0"
+                >
+                  <ClipboardCheck className="h-4 w-4" /> Checklist
+                </button>
+              </div>
+            )}
+
+            {myEmergencies.length > 0 && (
+              <div className="rounded-2xl bg-white p-4 border border-red-200 shadow-sm space-y-2">
+                <h3 className="text-sm font-bold text-red-900 flex items-center gap-1.5">
+                  <ShieldAlert className="h-4 w-4 text-red-600" /> My SOS Incidents
+                </h3>
+                {myEmergencies.slice(0, 3).map((em) => (
+                  <div key={em.id} className="text-xs flex items-center justify-between py-1.5 border-b last:border-0 border-slate-100">
+                    <div>
+                      <span className="font-semibold text-slate-900">{em.category}</span>
+                      {em.resolution_notes && <span className="text-emerald-700"> — {em.resolution_notes}</span>}
+                    </div>
+                    <StatusBadge status={em.status} />
+                  </div>
+                ))}
+              </div>
+            )}
+
             {trips.length > 0 && (
               <div className="rounded-2xl bg-white p-4 border border-slate-200 shadow-sm space-y-2">
                 <h3 className="text-sm font-bold text-slate-900">Recent / Scheduled Trips</h3>
@@ -440,6 +523,19 @@ export const DriverPortalPage: React.FC = () => {
                     </div>
                     <StatusBadge status={a.status} />
                   </div>
+
+                  {studentPickups[a.student_id]?.length ? (
+                    <div className="rounded-lg bg-blue-50 border border-blue-200 px-3 py-2 text-xs text-blue-900 space-y-0.5">
+                      <div className="font-semibold flex items-center gap-1">
+                        <UserCheck className="h-3.5 w-3.5" /> Authorized Pickups (Verify Govt ID):
+                      </div>
+                      {studentPickups[a.student_id].map((pk) => (
+                        <div key={pk.id}>
+                          {pk.full_name} ({pk.relationship}) · {pk.contact_number}
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
 
                   {activeTrip.status === 'IN_PROGRESS' && (
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -519,6 +615,40 @@ export const DriverPortalPage: React.FC = () => {
           </div>
         )}
       </main>
+
+      <Modal open={checklistOpen} onClose={() => setChecklistOpen(false)} title="Pre-Trip Safety Checklist">
+        <form onSubmit={handleSubmitChecklist} className="space-y-3 text-sm">
+          {[
+            { key: 'brakes_ok', label: 'Brakes & Steering OK' },
+            { key: 'lights_ok', label: 'Headlights & Indicators OK' },
+            { key: 'tires_ok', label: 'Tires & Pressure OK' },
+            { key: 'first_aid_kit_ok', label: 'First Aid Kit Available' },
+            { key: 'fire_extinguisher_ok', label: 'Fire Extinguisher Available' },
+            { key: 'gps_device_ok', label: 'GPS / Mobile Location Active' },
+          ].map((item) => (
+            <label key={item.key} className="flex items-center justify-between p-2.5 rounded-lg border border-slate-200">
+              <span>{item.label}</span>
+              <input
+                type="checkbox"
+                checked={Boolean(checklist[item.key as keyof typeof checklist])}
+                onChange={(e) => setChecklist((c) => ({ ...c, [item.key]: e.target.checked }))}
+              />
+            </label>
+          ))}
+          <input
+            placeholder="Optional inspection notes..."
+            value={checklist.notes}
+            onChange={(e) => setChecklist((c) => ({ ...c, notes: e.target.value }))}
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+          />
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setChecklistOpen(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-xs">Cancel</button>
+            <button type="submit" disabled={savingChecklist} className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-bold text-white">
+              {savingChecklist ? 'Saving...' : 'Complete Checklist'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal open={sosOpen} onClose={() => setSosOpen(false)} title="Raise Emergency SOS">
         <form onSubmit={handleRaiseSOS} className="space-y-4">

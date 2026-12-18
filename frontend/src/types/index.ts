@@ -1,11 +1,11 @@
 export type UserRole = 'SCHOOL_ADMIN' | 'DRIVER' | 'PARENT';
-export type AccountStatus = 'ACTIVE' | 'INACTIVE' | 'SUSPENDED';
+export type AccountStatus = 'ACTIVE' | 'PENDING_ACTIVATION' | 'INACTIVE' | 'SUSPENDED';
 export type OperationalStatus = 'ACTIVE' | 'INACTIVE' | 'MAINTENANCE';
 export type GPSSourceType = 'HARDWARE' | 'HARDWARE_DEVICE' | 'DRIVER_MOBILE' | 'SIMULATED';
 export type RouteType = 'MORNING_PICKUP' | 'AFTERNOON_DROP' | 'SPECIAL_ROUTE';
 export type TripType = 'MORNING_PICKUP' | 'AFTERNOON_DROP';
 export type TripStatus = 'SCHEDULED' | 'READY' | 'IN_PROGRESS' | 'PAUSED' | 'COMPLETED' | 'CANCELLED' | 'INTERRUPTED';
-export type AttendanceStatus = 'EXPECTED' | 'BOARDED' | 'DROPPED_OFF' | 'ABSENT' | 'NOT_BOARDED' | 'EXCEPTION';
+export type AttendanceStatus = 'EXPECTED' | 'NOT_EXPECTED' | 'BOARDED' | 'DROPPED_OFF' | 'ABSENT' | 'NOT_BOARDED' | 'EXCEPTION';
 export type RouteDeviationStatus = 'NORMAL' | 'POSSIBLE_DEVIATION' | 'DEVIATED' | 'RECOVERED';
 export type ETAMode = 'LIVE_GPS' | 'ROUTING_PROVIDER' | 'APPROXIMATE_FALLBACK' | 'UNAVAILABLE';
 
@@ -80,9 +80,13 @@ export interface Parent {
   full_name: string;
   mobile_number: string;
   email?: string;
+  relationship?: string;
+  secondary_guardian_contact?: string;
+  emergency_contact?: string;
   verified: boolean;
   account_status: AccountStatus;
   must_change_password: boolean;
+  invitation_status?: string;
   linked_student_ids: string[];
   linked_students_summary: Array<{
     id: string;

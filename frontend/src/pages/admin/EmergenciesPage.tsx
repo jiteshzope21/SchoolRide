@@ -6,6 +6,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useTrackingSocket } from '../../hooks/useTrackingSocket';
 import { PaginatedResponse } from '../../types';
 import { EmptyState, ErrorState, LoadingSkeleton, Modal, Pagination, StatusBadge } from '../../components/UI';
+import { SchoolMap } from '../../components/maps/SchoolMap';
 
 interface EmergencyItem {
   id: string;
@@ -18,9 +19,18 @@ interface EmergencyItem {
   status: string;
   description?: string;
   last_known_location?: { latitude: number; longitude: number; recorded_at?: string };
+  assigned_admin_id?: string;
+  assigned_admin_name?: string;
+  escalated?: boolean;
   resolution_notes?: string;
   notes_history: Array<{ author_name: string; note: string; timestamp: string }>;
   created_at: string;
+}
+
+interface ResponderItem {
+  id: string;
+  full_name: string;
+  email?: string;
 }
 
 export const EmergenciesPage: React.FC = () => {
@@ -31,20 +41,26 @@ export const EmergenciesPage: React.FC = () => {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [responders, setResponders] = useState<ResponderItem[]>([]);
   const [selected, setSelected] = useState<EmergencyItem | null>(null);
   const [note, setNote] = useState('');
   const [resolutionNotes, setResolutionNotes] = useState('');
   const [nextStatus, setNextStatus] = useState('');
+  const [assignedAdminId, setAssignedAdminId] = useState('');
   const [saving, setSaving] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await api.get<PaginatedResponse<EmergencyItem>>('/emergencies', {
-        params: { page, page_size: 15, status: statusFilter || undefined },
-      });
+      const [res, respRes] = await Promise.all([
+        api.get<PaginatedResponse<EmergencyItem>>('/emergencies', {
+          params: { page, page_size: 15, status: statusFilter || undefined },
+        }),
+        api.get<ResponderItem[]>('/emergencies/responders/list'),
+      ]);
       setData(res.data);
+      setResponders(respRes.data);
     } catch (err) {
       setError(extractErrorMessage(err));
     } finally {
@@ -54,6 +70,8 @@ export const EmergenciesPage: React.FC = () => {
 
   useEffect(() => {
     loadData();
+    const timer = window.setInterval(loadData, 15000);
+    return () => window.clearInterval(timer);
   }, [loadData]);
 
   useTrackingSocket(Boolean(user), (msg) => {
@@ -79,6 +97,7 @@ export const EmergenciesPage: React.FC = () => {
     try {
       await api.put(`/emergencies/${selected.id}`, {
         status: nextStatus || undefined,
+        assigned_admin_id: assignedAdminId || null,
         investigation_note: note || undefined,
         resolution_notes: resolutionNotes || undefined,
       });
@@ -163,6 +182,7 @@ export const EmergenciesPage: React.FC = () => {
                   onClick={() => {
                     setSelected(item);
                     setNextStatus(item.status);
+                    setAssignedAdminId(item.assigned_admin_id || '');
                     setNote('');
                     setResolutionNotes(item.resolution_notes || '');
                   }}
@@ -177,17 +197,46 @@ export const EmergenciesPage: React.FC = () => {
         </div>
       )}
 
-      <Modal open={Boolean(selected)} onClose={() => setSelected(null)} title={`Manage Incident — ${selected?.category}`}>
+      <Modal open={Boolean(selected)} onClose={() => setSelected(null)} title={`Manage Incident — ${selected?.category}`} maxWidth="max-w-2xl">
         <form onSubmit={handleUpdate} className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Status</label>
-            <select value={nextStatus} onChange={(e) => setNextStatus(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
-              <option value="OPEN">OPEN</option>
-              <option value="ACKNOWLEDGED">ACKNOWLEDGED</option>
-              <option value="INVESTIGATING">INVESTIGATING</option>
-              <option value="RESOLVED">RESOLVED</option>
-              <option value="CLOSED">CLOSED</option>
-            </select>
+          {selected?.last_known_location && (
+            <div>
+              <div className="text-xs font-medium text-slate-700 mb-1">Last Known GPS Location</div>
+              <SchoolMap
+                center={[selected.last_known_location.latitude, selected.last_known_location.longitude]}
+                heightClass="h-44"
+                markers={[
+                  {
+                    id: 'sos',
+                    lat: selected.last_known_location.latitude,
+                    lng: selected.last_known_location.longitude,
+                    label: `${selected.vehicle_registration || 'Incident'} (${selected.category})`,
+                    type: 'bus_deviation',
+                  },
+                ]}
+              />
+            </div>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Status</label>
+              <select aria-label="Incident Status" value={nextStatus} onChange={(e) => setNextStatus(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
+                <option value="OPEN">OPEN (Reported)</option>
+                <option value="ACKNOWLEDGED">ACKNOWLEDGED</option>
+                <option value="INVESTIGATING">INVESTIGATING</option>
+                <option value="RESOLVED">RESOLVED</option>
+                <option value="CLOSED">CLOSED</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Assign Responder</label>
+              <select value={assignedAdminId} onChange={(e) => setAssignedAdminId(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
+                <option value="">Unassigned</option>
+                {responders.map((r) => (
+                  <option key={r.id} value={r.id}>{r.full_name}</option>
+                ))}
+              </select>
+            </div>
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Add Investigation Note</label>

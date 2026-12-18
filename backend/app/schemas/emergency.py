@@ -5,7 +5,7 @@ from app.models.enums import EmergencyCategory, EmergencySeverity, EmergencyStat
 
 
 class DriverSOSRequest(BaseModel):
-    trip_id: str
+    trip_id: Optional[str] = None
     category: EmergencyCategory = EmergencyCategory.OTHER
     severity: EmergencySeverity = EmergencySeverity.CRITICAL
     description: Optional[str] = Field(None, max_length=500)
@@ -45,6 +45,9 @@ class EmergencyEventOut(BaseModel):
     description: Optional[str] = None
     last_known_location: Optional[dict[str, Any]] = None
     assigned_admin_id: Optional[str] = None
+    assigned_admin_name: Optional[str] = None
+    escalated: bool = False
+    escalated_at: Optional[datetime] = None
     acknowledged_at: Optional[datetime] = None
     resolved_at: Optional[datetime] = None
     resolution_notes: Optional[str] = None

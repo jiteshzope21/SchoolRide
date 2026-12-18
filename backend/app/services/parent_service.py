@@ -1,16 +1,20 @@
+import hashlib
 import math
-from datetime import datetime, timezone
-from typing import Optional
+import secrets
+from datetime import datetime, timedelta, timezone
+from typing import Optional, Tuple
 from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
+from app.core.config import get_settings
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.core.security import hash_password
 from app.database.mongodb import get_database
 from app.models.enums import AccountStatus, UserRole
 from app.schemas.auth import UserMeOut
 from app.schemas.common import PaginatedResponse
-from app.schemas.parent import LinkStudentsRequest, ParentCreate, ParentOut, ParentUpdate
+from app.schemas.parent import LinkStudentsRequest, ParentCreate, ParentInviteOut, ParentOut, ParentUpdate
 from app.services.audit_service import record_audit_log
+from app.utils.phone import normalize_mobile
 
 
 async def _hydrate_parent(db, doc: dict) -> ParentOut:
@@ -29,6 +33,8 @@ async def _hydrate_parent(db, doc: dict) -> ParentOut:
                     "division": st.get("division"),
                 }
             )
+    acc_status = AccountStatus(doc.get("account_status", "ACTIVE"))
+    invitation_status = "PENDING" if acc_status == AccountStatus.PENDING_ACTIVATION else "ACTIVE"
     return ParentOut(
         id=str(doc["_id"]),
         user_id=str(doc["user_id"]),
@@ -36,9 +42,13 @@ async def _hydrate_parent(db, doc: dict) -> ParentOut:
         full_name=doc["full_name"],
         mobile_number=doc["mobile_number"],
         email=doc.get("email"),
+        relationship=doc.get("relationship"),
+        secondary_guardian_contact=doc.get("secondary_guardian_contact"),
+        emergency_contact=doc.get("emergency_contact"),
         verified=bool(doc.get("verified", True)),
-        account_status=AccountStatus(doc.get("account_status", "ACTIVE")),
+        account_status=acc_status,
         must_change_password=bool(user.get("must_change_password", False)) if user else False,
+        invitation_status=invitation_status,
         linked_student_ids=student_ids,
         linked_students_summary=students_summary,
         created_at=doc.get("created_at"),
@@ -166,11 +176,18 @@ async def update_parent(school_id: str, parent_id: str, payload: ParentUpdate, a
         p_updates["full_name"] = payload.full_name.strip()
         u_updates["full_name"] = payload.full_name.strip()
     if payload.mobile_number is not None:
-        p_updates["mobile_number"] = payload.mobile_number.strip()
-        u_updates["mobile_number"] = payload.mobile_number.strip()
+        norm_mob = normalize_mobile(payload.mobile_number)
+        p_updates["mobile_number"] = norm_mob
+        u_updates["mobile_number"] = norm_mob
     if payload.email is not None:
         p_updates["email"] = payload.email.lower().strip()
         u_updates["email"] = payload.email.lower().strip()
+    if payload.relationship is not None:
+        p_updates["relationship"] = payload.relationship.strip()
+    if payload.secondary_guardian_contact is not None:
+        p_updates["secondary_guardian_contact"] = payload.secondary_guardian_contact.strip() or None
+    if payload.emergency_contact is not None:
+        p_updates["emergency_contact"] = payload.emergency_contact.strip() or None
     if payload.verified is not None:
         p_updates["verified"] = payload.verified
     if payload.account_status is not None:
@@ -272,6 +289,102 @@ async def reset_parent_password(school_id: str, parent_id: str, new_password: st
     await db.refresh_tokens.update_many({"user_id": existing["user_id"]}, {"$set": {"revoked": True}})
     await record_audit_log(
         action="PARENT_PASSWORD_RESET",
+        entity_type="parent",
+        entity_id=parent_id,
+        actor_id=actor.id,
+        actor_role=actor.role.value,
+        school_id=school_id,
+    )
+
+
+async def create_parent_invitation(
+    db,
+    school_oid: ObjectId,
+    parent_oid: ObjectId,
+    user_oid: ObjectId,
+    actor: UserMeOut,
+    ttl_hours: int = 72,
+) -> Tuple[str, str, datetime]:
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(hours=ttl_hours)
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+    # Invalidate any prior unused tokens for this parent
+    await db.parent_invitations.update_many(
+        {"parent_id": parent_oid, "used_at": None},
+        {"$set": {"used_at": now}},
+    )
+    await db.parent_invitations.insert_one(
+        {
+            "school_id": school_oid,
+            "parent_id": parent_oid,
+            "user_id": user_oid,
+            "token_hash": token_hash,
+            "created_by_user_id": ObjectId(actor.id),
+            "created_at": now,
+            "expires_at": expires_at,
+            "used_at": None,
+        }
+    )
+    settings = get_settings()
+    base_url = settings.FRONTEND_URL.split(",")[0].strip().rstrip("/")
+    activation_url = f"{base_url}/activate-account?token={raw_token}"
+    return raw_token, activation_url, expires_at
+
+
+async def issue_parent_invitation(school_id: str, parent_id: str, actor: UserMeOut) -> ParentInviteOut:
+    if not ObjectId.is_valid(parent_id):
+        raise BadRequestException("Invalid parent ID")
+    db = get_database()
+    sid = ObjectId(school_id)
+    p_oid = ObjectId(parent_id)
+    parent = await db.parents.find_one({"_id": p_oid, "school_id": sid})
+    if not parent:
+        raise NotFoundException("Parent not found")
+
+    raw_token, activation_url, expires_at = await create_parent_invitation(
+        db, sid, p_oid, parent["user_id"], actor
+    )
+    await record_audit_log(
+        action="PARENT_INVITATION_ISSUED",
+        entity_type="parent",
+        entity_id=parent_id,
+        actor_id=actor.id,
+        actor_role=actor.role.value,
+        school_id=school_id,
+    )
+    return ParentInviteOut(
+        parent_id=parent_id,
+        activation_token=raw_token,
+        activation_url=activation_url,
+        expires_at=expires_at,
+        invitation_status="PENDING",
+    )
+
+
+async def deactivate_parent(school_id: str, parent_id: str, actor: UserMeOut) -> None:
+    if not ObjectId.is_valid(parent_id):
+        raise BadRequestException("Invalid parent ID")
+    db = get_database()
+    sid = ObjectId(school_id)
+    p_oid = ObjectId(parent_id)
+    existing = await db.parents.find_one({"_id": p_oid, "school_id": sid})
+    if not existing:
+        raise NotFoundException("Parent not found")
+
+    now = datetime.now(timezone.utc)
+    await db.parents.update_one(
+        {"_id": p_oid},
+        {"$set": {"account_status": AccountStatus.INACTIVE.value, "updated_at": now}},
+    )
+    await db.users.update_one(
+        {"_id": existing["user_id"]},
+        {"$set": {"account_status": AccountStatus.INACTIVE.value, "updated_at": now}},
+    )
+    await db.refresh_tokens.update_many({"user_id": existing["user_id"]}, {"$set": {"revoked": True}})
+    await record_audit_log(
+        action="PARENT_DEACTIVATED",
         entity_type="parent",
         entity_id=parent_id,
         actor_id=actor.id,

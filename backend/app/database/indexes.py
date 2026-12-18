@@ -81,6 +81,10 @@ async def ensure_indexes(db: AsyncIOMotorDatabase) -> None:
         name="idx_alloc_active_student_unique",
     )
     await db.student_transport_allocations.create_index([("school_id", ASCENDING), ("vehicle_id", ASCENDING), ("allocation_status", ASCENDING)], name="idx_alloc_vehicle")
+    await db.student_transport_allocations.create_index(
+        [("school_id", ASCENDING), ("allocation_status", ASCENDING), ("effective_start_date", ASCENDING)],
+        name="idx_alloc_status_start",
+    )
 
     # 11. school_calendar
     await db.school_calendar.create_index([("school_id", ASCENDING), ("date", ASCENDING)], unique=True, name="idx_calendar_school_date_unique")
@@ -148,6 +152,50 @@ async def ensure_indexes(db: AsyncIOMotorDatabase) -> None:
     # 21. emergency_events
     await db.emergency_events.create_index([("school_id", ASCENDING), ("status", ASCENDING), ("created_at", DESCENDING)], name="idx_emerg_school_status")
     await db.emergency_events.create_index([("school_id", ASCENDING), ("trip_id", ASCENDING)], name="idx_emerg_trip")
+
+    # 22. parent_invitations (single-use activation tokens)
+    await db.parent_invitations.create_index([("token_hash", ASCENDING)], unique=True, name="idx_parent_inv_token_unique")
+    await db.parent_invitations.create_index([("school_id", ASCENDING), ("parent_id", ASCENDING)], name="idx_parent_inv_parent")
+    await db.parent_invitations.create_index([("expires_at", ASCENDING)], expireAfterSeconds=0, name="idx_parent_inv_ttl")
+
+    # 23. transport_intentions (daily parent travel confirmation)
+    await db.transport_intentions.create_index(
+        [("school_id", ASCENDING), ("student_id", ASCENDING), ("date", ASCENDING)],
+        unique=True,
+        name="idx_intentions_school_student_date_unique",
+    )
+
+    # 24. parent_requests (self-service transport & support requests)
+    await db.parent_requests.create_index([("school_id", ASCENDING), ("parent_id", ASCENDING), ("created_at", DESCENDING)], name="idx_preq_parent_time")
+    await db.parent_requests.create_index([("school_id", ASCENDING), ("status", ASCENDING), ("created_at", DESCENDING)], name="idx_preq_school_status")
+
+    # 25. authorized_pickups
+    await db.authorized_pickups.create_index([("school_id", ASCENDING), ("student_id", ASCENDING), ("status", ASCENDING)], name="idx_auth_pickup_student")
+
+    # 26. recurring_trip_schedules
+    await db.recurring_trip_schedules.create_index([("school_id", ASCENDING), ("active", ASCENDING)], name="idx_rec_sched_school_active")
+
+    # 27. vehicle_documents (compliance & expiry tracking)
+    await db.vehicle_documents.create_index([("school_id", ASCENDING), ("vehicle_id", ASCENDING), ("doc_type", ASCENDING)], name="idx_veh_doc_type")
+    await db.vehicle_documents.create_index([("school_id", ASCENDING), ("expiry_date", ASCENDING)], name="idx_veh_doc_expiry")
+
+    # 28. vehicle_substitutions
+    await db.vehicle_substitutions.create_index(
+        [("school_id", ASCENDING), ("original_vehicle_id", ASCENDING), ("start_date", ASCENDING), ("end_date", ASCENDING)],
+        name="idx_veh_sub_range",
+    )
+
+    # 29. scheduler_locks & scheduler_runs
+    await db.scheduler_locks.create_index([("lock_name", ASCENDING)], unique=True, name="idx_sched_lock_name_unique")
+    await db.scheduler_runs.create_index([("started_at", DESCENDING)], name="idx_sched_runs_time")
+
+    # Partial unique index on trips to prevent duplicate active daily trip instances
+    await db.trips.create_index(
+        [("school_id", ASCENDING), ("vehicle_id", ASCENDING), ("route_id", ASCENDING), ("trip_type", ASCENDING), ("scheduled_date", ASCENDING)],
+        unique=True,
+        partialFilterExpression={"is_active_instance": True},
+        name="idx_trips_unique_daily_instance",
+    )
     await db.emergency_events.create_index([("reported_by_user_id", ASCENDING), ("created_at", DESCENDING)], name="idx_emerg_reporter")
 
     logger.info("MongoDB indexes ensured successfully.")

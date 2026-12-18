@@ -4,7 +4,7 @@ from typing import Optional
 from bson import ObjectId
 from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.database.mongodb import get_database
-from app.models.enums import AccountStatus, AllocationStatus, OperationalStatus
+from app.models.enums import AccountStatus, AllocationStatus, OperationalStatus, RecurrencePattern
 from app.schemas.allocation import AllocationCreate, AllocationOut, AllocationUpdate, BulkAllocationCreate
 from app.schemas.auth import UserMeOut
 from app.schemas.common import PaginatedResponse
@@ -66,6 +66,7 @@ async def _hydrate_allocation(db, doc: dict) -> AllocationOut:
         student_summary=student_summary,
         vehicle_id=str(doc["vehicle_id"]),
         vehicle_summary=vehicle_summary,
+        afternoon_vehicle_id=str(doc["afternoon_vehicle_id"]) if doc.get("afternoon_vehicle_id") else None,
         morning_route_id=str(doc["morning_route_id"]) if doc.get("morning_route_id") else None,
         morning_route_summary=m_route_summary,
         morning_stop_id=str(doc["morning_stop_id"]) if doc.get("morning_stop_id") else None,
@@ -76,6 +77,13 @@ async def _hydrate_allocation(db, doc: dict) -> AllocationOut:
         afternoon_stop_summary=a_stop_summary,
         allocation_status=AllocationStatus(doc.get("allocation_status", "ACTIVE")),
         effective_date=doc.get("effective_date"),
+        morning_enabled=bool(doc.get("morning_enabled", True)),
+        afternoon_enabled=bool(doc.get("afternoon_enabled", True)),
+        recurrence_pattern=RecurrencePattern(doc.get("recurrence_pattern", RecurrencePattern.SCHOOL_WORKING_DAY.value)),
+        custom_weekdays=doc.get("custom_weekdays", []),
+        effective_start_date=doc.get("effective_start_date") or doc.get("effective_date"),
+        effective_end_date=doc.get("effective_end_date"),
+        special_instructions=doc.get("special_instructions"),
         created_at=doc.get("created_at"),
     )
 
@@ -178,12 +186,20 @@ async def create_allocation(school_id: str, payload: AllocationCreate, actor: Us
         "school_id": sid,
         "student_id": st_oid,
         "vehicle_id": v_oid,
+        "afternoon_vehicle_id": ObjectId(payload.afternoon_vehicle_id) if payload.afternoon_vehicle_id and ObjectId.is_valid(payload.afternoon_vehicle_id) else None,
         "morning_route_id": m_r_oid,
         "morning_stop_id": m_s_oid,
         "afternoon_route_id": a_r_oid,
         "afternoon_stop_id": a_s_oid,
         "allocation_status": AllocationStatus.ACTIVE.value,
         "effective_date": payload.effective_date.isoformat() if payload.effective_date else now.date().isoformat(),
+        "morning_enabled": payload.morning_enabled,
+        "afternoon_enabled": payload.afternoon_enabled,
+        "recurrence_pattern": payload.recurrence_pattern.value,
+        "custom_weekdays": payload.custom_weekdays,
+        "effective_start_date": payload.effective_start_date or (payload.effective_date.isoformat() if payload.effective_date else now.date().isoformat()),
+        "effective_end_date": payload.effective_end_date,
+        "special_instructions": payload.special_instructions,
         "created_at": now,
         "updated_at": now,
     }
@@ -339,8 +355,43 @@ async def update_allocation(
         updates["allocation_status"] = payload.allocation_status.value
     if payload.effective_date is not None:
         updates["effective_date"] = payload.effective_date.isoformat()
+    if payload.morning_enabled is not None:
+        updates["morning_enabled"] = payload.morning_enabled
+    if payload.afternoon_enabled is not None:
+        updates["afternoon_enabled"] = payload.afternoon_enabled
+    if payload.recurrence_pattern is not None:
+        updates["recurrence_pattern"] = payload.recurrence_pattern.value
+    if payload.custom_weekdays is not None:
+        updates["custom_weekdays"] = payload.custom_weekdays
+    if payload.effective_start_date is not None:
+        updates["effective_start_date"] = payload.effective_start_date
+    if payload.effective_end_date is not None:
+        updates["effective_end_date"] = payload.effective_end_date or None
+    if payload.special_instructions is not None:
+        updates["special_instructions"] = payload.special_instructions or None
 
     await db.student_transport_allocations.update_one({"_id": al_oid}, {"$set": updates})
+
+    # Safely sync future unstarted (SCHEDULED/READY) trip_attendance rows without touching started/completed trips
+    if payload.allocation_status in (AllocationStatus.SUSPENDED, AllocationStatus.INACTIVE, AllocationStatus.ACTIVE):
+        today_str = datetime.now(timezone.utc).date().isoformat()
+        future_trips = await db.trips.find(
+            {
+                "school_id": sid,
+                "scheduled_date": {"$gte": today_str},
+                "status": {"$in": ["SCHEDULED", "READY"]},
+            },
+            {"_id": 1},
+        ).to_list(200)
+        if future_trips:
+            ft_ids = [t["_id"] for t in future_trips]
+            new_att = "NOT_EXPECTED" if payload.allocation_status in (AllocationStatus.SUSPENDED, AllocationStatus.INACTIVE) else "EXPECTED"
+            note_msg = f"Assignment {payload.allocation_status.value.lower()}" if new_att == "NOT_EXPECTED" else None
+            await db.trip_attendance.update_many(
+                {"school_id": sid, "trip_id": {"$in": ft_ids}, "student_id": existing["student_id"], "status": {"$in": ["EXPECTED", "NOT_EXPECTED"]}},
+                {"$set": {"status": new_att, "note": note_msg, "updated_at": updates["updated_at"]}},
+            )
+
     await record_audit_log(
         action="ALLOCATION_UPDATED",
         entity_type="allocation",

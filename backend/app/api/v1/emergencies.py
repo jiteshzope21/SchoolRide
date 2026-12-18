@@ -35,6 +35,19 @@ async def list_emergencies(
     return await emergency_service.list_emergencies(current_user, page=page, page_size=page_size, status=status)
 
 
+@router.get("/responders/list")
+async def list_responders(current_user: UserMeOut = Depends(require_school_admin)):
+    return await emergency_service.list_school_responders(current_user.school_id)
+
+
+@router.get("/{emergency_id}", response_model=EmergencyEventOut)
+async def get_emergency_detail(
+    emergency_id: str,
+    current_user: UserMeOut = Depends(require_roles(UserRole.SCHOOL_ADMIN, UserRole.DRIVER, UserRole.PARENT)),
+):
+    return await emergency_service.get_emergency_detail(emergency_id, current_user)
+
+
 @router.put("/{emergency_id}", response_model=EmergencyEventOut)
 async def update_emergency(
     emergency_id: str,

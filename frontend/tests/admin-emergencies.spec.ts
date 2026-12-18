@@ -19,7 +19,7 @@ test.describe('Admin Emergency Management UI', () => {
 
     // Manage -> Add note -> Close
     await page.getByRole('button', { name: 'Manage' }).first().click();
-    await page.locator('select').last().selectOption('CLOSED');
+    await page.getByLabel('Incident Status').selectOption('CLOSED');
     await page.locator('textarea').nth(0).fill('Admin verified incident in Playwright');
     await page.locator('textarea').nth(1).fill('Closed cleanly');
     await page.getByRole('button', { name: /Update Incident/i }).click();

@@ -187,6 +187,22 @@ async def _initialize_trip_attendance(db, sid: ObjectId, trip: dict) -> int:
             {"school_id": sid, "trip_id": trip["_id"], "student_id": st["_id"]}
         )
         if not existing:
+            # Check parent daily transport intention ("Will Your Child Travel Today?")
+            intention_doc = await db.transport_intentions.find_one(
+                {"school_id": sid, "student_id": st["_id"], "date": trip["scheduled_date"]}
+            )
+            initial_status = AttendanceStatus.EXPECTED.value
+            initial_note = None
+            if intention_doc:
+                intent = intention_doc.get("intention")
+                if (
+                    intent == "NONE"
+                    or (trip["trip_type"] == TripType.MORNING_PICKUP.value and intent == "AFTERNOON_ONLY")
+                    or (trip["trip_type"] == TripType.AFTERNOON_DROP.value and intent == "MORNING_ONLY")
+                ):
+                    initial_status = AttendanceStatus.NOT_EXPECTED.value
+                    initial_note = "Parent marked not travelling"
+
             await db.trip_attendance.insert_one(
                 {
                     "school_id": sid,
@@ -199,11 +215,11 @@ async def _initialize_trip_attendance(db, sid: ObjectId, trip: dict) -> int:
                     "stop_id": stop_id,
                     "stop_name": stop.get("stop_name") if stop else None,
                     "stop_address": stop.get("address") if stop else None,
-                    "status": AttendanceStatus.EXPECTED.value,
+                    "status": initial_status,
                     "boarded_at": None,
                     "dropped_off_at": None,
                     "marked_at": None,
-                    "note": None,
+                    "note": initial_note,
                     "created_at": now,
                     "updated_at": now,
                 }
@@ -263,6 +279,7 @@ async def create_trip(school_id: str, payload: TripCreate, actor: UserMeOut) -> 
         "actual_start_time": None,
         "actual_completion_time": None,
         "status": initial_status,
+        "is_active_instance": True,
         "deviation_status": RouteDeviationStatus.NORMAL.value,
         "deviation_consecutive_count": 0,
         "arrived_stop_ids": [],
@@ -358,6 +375,11 @@ async def start_trip(trip_id: str, actor: UserMeOut) -> TripOut:
     driver = await db.drivers.find_one({"_id": trip["driver_id"], "school_id": sid})
     if not driver or driver.get("account_status") != AccountStatus.ACTIVE.value:
         raise BadRequestException("Assigned driver is not active")
+    if driver.get("availability_status") in ("ON_LEAVE", "INACTIVE"):
+        raise BadRequestException("Assigned driver is currently marked ON_LEAVE or INACTIVE")
+    today_str = datetime.now(timezone.utc).date().isoformat()
+    if driver.get("license_expiry") and str(driver["license_expiry"])[:10] < today_str:
+        raise BadRequestException("Assigned driver's license is expired")
 
     vehicle = await db.vehicles.find_one({"_id": trip["vehicle_id"], "school_id": sid})
     if not vehicle or vehicle.get("operational_status") != OperationalStatus.ACTIVE.value:
@@ -379,8 +401,18 @@ async def start_trip(trip_id: str, actor: UserMeOut) -> TripOut:
     if conflict:
         raise ConflictException("Another active trip is already in progress for this vehicle or driver")
 
+    veh_candidates = [trip["vehicle_id"]]
+    if trip.get("substituted_from_vehicle_id"):
+        veh_candidates.append(trip["substituted_from_vehicle_id"])
     alloc_count = await db.student_transport_allocations.count_documents(
-        {"school_id": sid, "vehicle_id": trip["vehicle_id"], "allocation_status": AllocationStatus.ACTIVE.value}
+        {
+            "school_id": sid,
+            "$or": [
+                {"vehicle_id": {"$in": veh_candidates}},
+                {"afternoon_vehicle_id": {"$in": veh_candidates}},
+            ],
+            "allocation_status": AllocationStatus.ACTIVE.value,
+        }
     )
     if alloc_count == 0:
         raise BadRequestException("Cannot start trip without active student transport allocations")
@@ -434,6 +466,8 @@ async def transition_trip(
     updates: dict = {"status": target_status.value, "updated_at": now}
     if target_status in (TripStatus.COMPLETED, TripStatus.CANCELLED, TripStatus.INTERRUPTED):
         updates["actual_completion_time"] = now
+    if target_status == TripStatus.CANCELLED:
+        updates["is_active_instance"] = False
 
     await db.trips.update_one({"_id": t_oid}, {"$set": updates})
     await record_trip_event(

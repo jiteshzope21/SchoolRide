@@ -1,3 +1,4 @@
+import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
 import jwt
@@ -19,8 +20,9 @@ from app.core.security import (
 from app.database.mongodb import get_database
 from app.integrations.cache.redis_client import cache_service
 from app.models.enums import AccountStatus, UserRole
-from app.schemas.auth import AuthResponse, ChangePasswordRequest, LoginRequest, UserMeOut
+from app.schemas.auth import ActivationStatusOut, AuthResponse, ChangePasswordRequest, LoginRequest, UserMeOut
 from app.services.audit_service import record_audit_log
+from app.utils.phone import normalize_mobile
 
 
 async def login_user(req: LoginRequest, client_ip: str) -> Tuple[AuthResponse, str]:
@@ -43,14 +45,27 @@ async def login_user(req: LoginRequest, client_ip: str) -> Tuple[AuthResponse, s
     if req.role == UserRole.SCHOOL_ADMIN:
         query["email"] = identifier.lower()
     elif req.role == UserRole.DRIVER:
-        query["mobile_number"] = identifier
+        candidates = {identifier}
+        try:
+            candidates.add(normalize_mobile(identifier))
+        except BadRequestException:
+            pass
+        query["mobile_number"] = {"$in": list(candidates)}
     elif req.role == UserRole.PARENT:
         if "@" in identifier:
             query["email"] = identifier.lower()
         else:
-            query["mobile_number"] = identifier
+            candidates = {identifier}
+            try:
+                candidates.add(normalize_mobile(identifier))
+            except BadRequestException:
+                pass
+            query["mobile_number"] = {"$in": list(candidates)}
 
     user = await db.users.find_one(query)
+    if user and user.get("account_status") == AccountStatus.PENDING_ACTIVATION.value:
+        raise ForbiddenException("Your account is pending activation. Please use your activation link to set your password.")
+
     if not user or not verify_password(req.password, user.get("password_hash", "")):
         await record_audit_log(
             action="LOGIN_FAILED",
@@ -270,4 +285,89 @@ async def change_password(user_id: str, req: ChangePasswordRequest) -> None:
         actor_id=user_id,
         actor_role=user["role"],
         school_id=str(user["school_id"]),
+    )
+
+
+def _hash_activation_token(token: str) -> str:
+    return hashlib.sha256(token.strip().encode("utf-8")).hexdigest()
+
+
+async def get_activation_status(token: str) -> ActivationStatusOut:
+    db = get_database()
+    token_hash = _hash_activation_token(token)
+    inv = await db.parent_invitations.find_one({"token_hash": token_hash})
+    if not inv:
+        return ActivationStatusOut(valid=False, reason="Invalid or expired activation link.")
+    if inv.get("used_at") is not None:
+        return ActivationStatusOut(valid=False, reason="This activation link has already been used.")
+    expires_at = inv.get("expires_at")
+    if expires_at:
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at < datetime.now(timezone.utc):
+            return ActivationStatusOut(valid=False, reason="This activation link has expired. Ask your school administrator for a new one.")
+
+    parent = await db.parents.find_one({"_id": inv["parent_id"]})
+    school = await db.schools.find_one({"_id": inv["school_id"]}, {"name": 1})
+    return ActivationStatusOut(
+        valid=True,
+        full_name=parent.get("full_name") if parent else None,
+        mobile_number=parent.get("mobile_number") if parent else None,
+        school_name=school.get("name") if school else None,
+        expires_at=expires_at.isoformat() if expires_at else None,
+    )
+
+
+async def activate_parent_account(token: str, new_password: str) -> None:
+    db = get_database()
+    now = datetime.now(timezone.utc)
+    token_hash = _hash_activation_token(token)
+    inv = await db.parent_invitations.find_one({"token_hash": token_hash})
+    if not inv:
+        raise BadRequestException("Invalid or expired activation token.")
+    if inv.get("used_at") is not None:
+        raise BadRequestException("This activation token has already been used.")
+    expires_at = inv.get("expires_at")
+    if expires_at:
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at < now:
+            raise BadRequestException("This activation token has expired. Request a new invitation from your school.")
+
+    # Atomic single-use claim
+    claimed = await db.parent_invitations.find_one_and_update(
+        {"_id": inv["_id"], "used_at": None},
+        {"$set": {"used_at": now}},
+    )
+    if not claimed:
+        raise BadRequestException("This activation token has already been used.")
+
+    await db.users.update_one(
+        {"_id": inv["user_id"]},
+        {
+            "$set": {
+                "password_hash": hash_password(new_password),
+                "account_status": AccountStatus.ACTIVE.value,
+                "must_change_password": False,
+                "updated_at": now,
+            }
+        },
+    )
+    await db.parents.update_one(
+        {"_id": inv["parent_id"]},
+        {
+            "$set": {
+                "account_status": AccountStatus.ACTIVE.value,
+                "verified": True,
+                "updated_at": now,
+            }
+        },
+    )
+    await record_audit_log(
+        action="PARENT_ACCOUNT_ACTIVATED",
+        entity_type="parent",
+        entity_id=str(inv["parent_id"]),
+        actor_id=str(inv["user_id"]),
+        actor_role=UserRole.PARENT.value,
+        school_id=str(inv["school_id"]),
     )

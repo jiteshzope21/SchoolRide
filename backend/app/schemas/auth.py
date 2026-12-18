@@ -35,3 +35,17 @@ class ChangePasswordRequest(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class ActivateParentRequest(BaseModel):
+    token: str = Field(..., min_length=16, max_length=256)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class ActivationStatusOut(BaseModel):
+    valid: bool
+    full_name: Optional[str] = None
+    mobile_number: Optional[str] = None
+    school_name: Optional[str] = None
+    expires_at: Optional[str] = None
+    reason: Optional[str] = None

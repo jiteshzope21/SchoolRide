@@ -223,13 +223,38 @@ async def cleanup(state_file: str) -> None:
         await db.emergency_events.delete_many({"trip_id": {"$in": t_oids}})
         await db.trips.delete_many({"_id": {"$in": t_oids}})
     if st_oids:
+        await db.transport_intentions.delete_many({"student_id": {"$in": st_oids}})
+        await db.parent_requests.delete_many({"student_id": {"$in": st_oids}})
+        await db.authorized_pickups.delete_many({"student_id": {"$in": st_oids}})
         await db.emergency_events.delete_many({"student_id": {"$in": st_oids}})
         await db.notifications.delete_many({"student_id": {"$in": st_oids}})
         await db.students.delete_many({"_id": {"$in": st_oids}})
     if v_oids:
+        await db.vehicle_documents.delete_many({"vehicle_id": {"$in": v_oids}})
         await db.vehicle_live_locations.delete_many({"vehicle_id": {"$in": v_oids}})
         await db.gps_events.delete_many({"vehicle_id": {"$in": v_oids}})
         await db.vehicles.delete_many({"_id": {"$in": v_oids}})
+
+    # Clean up any Phase 4 UI-created records tagged with run_id
+    run_id = state.get("run_id")
+    if run_id:
+        pw4_rx = f"PW4-{run_id}"
+        extra_st = await db.students.find({"admission_number": {"$regex": pw4_rx}}).to_list(20)
+        for s in extra_st:
+            await db.transport_intentions.delete_many({"student_id": s["_id"]})
+            await db.parent_requests.delete_many({"student_id": s["_id"]})
+            await db.authorized_pickups.delete_many({"student_id": s["_id"]})
+            for pid in s.get("parent_ids", []):
+                pdoc = await db.parents.find_one({"_id": pid})
+                if pdoc and pw4_rx in (pdoc.get("full_name") or ""):
+                    await db.parent_invitations.delete_many({"parent_id": pid})
+                    await db.parents.delete_one({"_id": pid})
+                    if pdoc.get("user_id"):
+                        await db.refresh_tokens.delete_many({"user_id": pdoc["user_id"]})
+                        await db.users.delete_one({"_id": pdoc["user_id"]})
+            await db.students.delete_one({"_id": s["_id"]})
+        await db.recurring_trip_schedules.delete_many({"name": {"$regex": pw4_rx}})
+        await db.vehicle_documents.delete_many({"document_number": {"$regex": pw4_rx}})
     if dev_oids:
         await db.gps_devices.delete_many({"_id": {"$in": dev_oids}})
     if al_oids:

@@ -9,6 +9,7 @@ from app.core.logging import logger, setup_logging
 from app.database.indexes import ensure_indexes
 from app.database.mongodb import close_mongo_connection, connect_to_mongo, get_database
 from app.integrations.cache.redis_client import cache_service
+from app.services.scheduler_service import start_scheduler, stop_scheduler
 
 
 @asynccontextmanager
@@ -20,9 +21,11 @@ async def lifespan(app: FastAPI):
     await connect_to_mongo()
     await ensure_indexes(get_database())
     await cache_service.connect()
+    start_scheduler()
 
     yield
 
+    await stop_scheduler()
     await cache_service.close()
     await close_mongo_connection()
     logger.info("%s backend shutdown complete.", settings.APP_NAME)

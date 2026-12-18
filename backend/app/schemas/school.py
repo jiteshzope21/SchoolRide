@@ -8,6 +8,10 @@ class SchoolConfig(BaseModel):
     working_days: List[str] = Field(
         default_factory=lambda: ["MON", "TUE", "WED", "THU", "FRI"]
     )
+    timezone: str = "UTC"
+    auto_trip_generation_enabled: bool = True
+    morning_intention_cutoff_hhmm: Optional[str] = None
+    afternoon_intention_cutoff_hhmm: Optional[str] = None
     default_geofence_radius_meters: int = Field(default=150, ge=30, le=1000)
     default_gps_source: GPSSourceType = GPSSourceType.HARDWARE
     allow_driver_multiple_vehicles: bool = False

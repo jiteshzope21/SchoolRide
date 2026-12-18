@@ -1,7 +1,14 @@
-from fastapi import APIRouter, Cookie, Depends, Request, Response
+from fastapi import APIRouter, Cookie, Depends, Query, Request, Response
 from app.core.config import get_settings
 from app.dependencies.auth import get_current_user
-from app.schemas.auth import AuthResponse, ChangePasswordRequest, LoginRequest, UserMeOut
+from app.schemas.auth import (
+    ActivateParentRequest,
+    ActivationStatusOut,
+    AuthResponse,
+    ChangePasswordRequest,
+    LoginRequest,
+    UserMeOut,
+)
 from app.schemas.common import MessageResponse
 from app.services import auth_service
 
@@ -65,3 +72,14 @@ async def change_password(
     await auth_service.change_password(current_user.id, payload)
     response.delete_cookie(key=REFRESH_COOKIE_NAME, path="/api/v1/auth")
     return MessageResponse(message="Password updated successfully. Please sign in again.")
+
+
+@router.get("/activation-status", response_model=ActivationStatusOut)
+async def activation_status(token: str = Query(..., min_length=16, max_length=256)):
+    return await auth_service.get_activation_status(token)
+
+
+@router.post("/activate-parent", response_model=MessageResponse)
+async def activate_parent(payload: ActivateParentRequest):
+    await auth_service.activate_parent_account(payload.token, payload.new_password)
+    return MessageResponse(message="Parent account activated successfully. You may now sign in.")

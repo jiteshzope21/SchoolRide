@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Query
 from app.dependencies.auth import require_school_admin
 from app.schemas.auth import ResetPasswordRequest, UserMeOut
 from app.schemas.common import MessageResponse, PaginatedResponse
-from app.schemas.parent import LinkStudentsRequest, ParentCreate, ParentOut, ParentUpdate
+from app.schemas.parent import LinkStudentsRequest, ParentCreate, ParentInviteOut, ParentOut, ParentUpdate
 from app.services import parent_service
 
 router = APIRouter(prefix="/parents", tags=["Parents"])
@@ -55,3 +55,14 @@ async def reset_password(
 ):
     await parent_service.reset_parent_password(current_user.school_id, parent_id, payload.new_password, current_user)
     return MessageResponse(message="Parent password reset successfully")
+
+
+@router.post("/{parent_id}/invite", response_model=ParentInviteOut)
+async def issue_invitation(parent_id: str, current_user: UserMeOut = Depends(require_school_admin)):
+    return await parent_service.issue_parent_invitation(current_user.school_id, parent_id, current_user)
+
+
+@router.delete("/{parent_id}", response_model=MessageResponse)
+async def deactivate_parent(parent_id: str, current_user: UserMeOut = Depends(require_school_admin)):
+    await parent_service.deactivate_parent(current_user.school_id, parent_id, current_user)
+    return MessageResponse(message="Parent deactivated successfully")

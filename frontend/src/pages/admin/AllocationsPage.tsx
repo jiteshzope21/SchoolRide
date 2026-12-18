@@ -24,6 +24,11 @@ export const AllocationsPage: React.FC = () => {
     morning_stop_id: '',
     afternoon_route_id: '',
     afternoon_stop_id: '',
+    recurrence_pattern: 'SCHOOL_WORKING_DAY',
+    morning_enabled: true,
+    afternoon_enabled: true,
+    effective_start_date: new Date().toISOString().slice(0, 10),
+    effective_end_date: '',
   });
 
   const loadData = useCallback(async () => {
@@ -31,7 +36,7 @@ export const AllocationsPage: React.FC = () => {
     setError(null);
     try {
       const [alRes, unRes, vRes, rRes] = await Promise.all([
-        api.get<PaginatedResponse<Allocation>>('/allocations', { params: { page, page_size: 15, status: 'ACTIVE' } }),
+        api.get<PaginatedResponse<Allocation>>('/allocations', { params: { page, page_size: 15 } }),
         api.get<PaginatedResponse<Student>>('/students', { params: { page: 1, page_size: 100, allocation_status: 'UNALLOCATED', account_status: 'ACTIVE' } }),
         api.get<PaginatedResponse<Vehicle>>('/vehicles', { params: { page: 1, page_size: 100, operational_status: 'ACTIVE' } }),
         api.get<PaginatedResponse<RouteItem>>('/routes', { params: { page: 1, page_size: 100 } }),
@@ -65,6 +70,11 @@ export const AllocationsPage: React.FC = () => {
         morning_stop_id: form.morning_stop_id || null,
         afternoon_route_id: form.afternoon_route_id || null,
         afternoon_stop_id: form.afternoon_stop_id || null,
+        recurrence_pattern: form.recurrence_pattern,
+        morning_enabled: form.morning_enabled,
+        afternoon_enabled: form.afternoon_enabled,
+        effective_start_date: form.effective_start_date || null,
+        effective_end_date: form.effective_end_date || null,
       });
       showToast('Student transport allocation created');
       setModalOpen(false);
@@ -98,7 +108,19 @@ export const AllocationsPage: React.FC = () => {
         </div>
         <button
           onClick={() => {
-            setForm({ student_id: '', vehicle_id: '', morning_route_id: '', morning_stop_id: '', afternoon_route_id: '', afternoon_stop_id: '' });
+            setForm({
+              student_id: '',
+              vehicle_id: '',
+              morning_route_id: '',
+              morning_stop_id: '',
+              afternoon_route_id: '',
+              afternoon_stop_id: '',
+              recurrence_pattern: 'SCHOOL_WORKING_DAY',
+              morning_enabled: true,
+              afternoon_enabled: true,
+              effective_start_date: new Date().toISOString().slice(0, 10),
+              effective_end_date: '',
+            });
             setModalOpen(true);
           }}
           className="inline-flex items-center gap-2 rounded-xl bg-navy-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-navy-800"
@@ -167,7 +189,20 @@ export const AllocationsPage: React.FC = () => {
                       <div className="text-slate-400">{al.afternoon_stop_summary?.stop_name || ''}</div>
                     </td>
                     <td className="px-4 py-3"><StatusBadge status={al.allocation_status} /></td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-right space-x-1.5">
+                      {al.allocation_status !== 'INACTIVE' && (
+                        <button
+                          onClick={async () => {
+                            const next = al.allocation_status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
+                            await api.put(`/allocations/${al.id}`, { allocation_status: next });
+                            showToast(`Assignment ${next.toLowerCase()}`);
+                            loadData();
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-200 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-50"
+                        >
+                          {al.allocation_status === 'ACTIVE' ? 'Suspend' : 'Reactivate'}
+                        </button>
+                      )}
                       <button
                         onClick={() => handleDeactivate(al.id)}
                         className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
@@ -246,6 +281,31 @@ export const AllocationsPage: React.FC = () => {
                   <option key={s.id} value={s.id}>{s.sequence_number}. {s.stop_name}</option>
                 ))}
               </select>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3 bg-slate-50 p-3 rounded-lg border border-slate-200">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Recurrence Pattern</label>
+              <select
+                value={form.recurrence_pattern}
+                onChange={(e) => setForm({ ...form, recurrence_pattern: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
+              >
+                <option value="SCHOOL_WORKING_DAY">Every School Working Day</option>
+                <option value="MON_FRI">Monday to Friday</option>
+                <option value="MON_SAT">Monday to Saturday</option>
+                <option value="EVERY_DAY">Every Day</option>
+                <option value="WEEKENDS">Weekends Only</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Effective Start</label>
+              <input type="date" value={form.effective_start_date} onChange={(e) => setForm({ ...form, effective_start_date: e.target.value })} className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Effective End (Optional)</label>
+              <input type="date" value={form.effective_end_date} onChange={(e) => setForm({ ...form, effective_end_date: e.target.value })} className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs" />
             </div>
           </div>
 

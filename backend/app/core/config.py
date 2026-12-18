@@ -72,6 +72,12 @@ class Settings(BaseSettings):
     ROUTE_DEVIATION_CONSECUTIVE_READINGS: int = 3
     SIMULATED_GPS_ENABLED: bool = True
 
+    # Phase 4: Autonomous Background Scheduler
+    SCHEDULER_ENABLED: bool = True
+    SCHEDULER_INTERVAL_SECONDS: int = 60
+    EMERGENCY_ESCALATION_MINUTES: int = 5
+    RECURRING_TRIP_LOOKAHEAD_DAYS: int = 1
+
     @field_validator("APP_SECRET_KEY", "JWT_SECRET_KEY", "MONGODB_URI")
     @classmethod
     def reject_placeholder_values(cls, v: str, info) -> str:

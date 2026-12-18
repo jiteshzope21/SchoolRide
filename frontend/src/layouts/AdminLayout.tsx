@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   Map,
@@ -19,7 +19,9 @@ import {
   Menu,
   X,
 } from 'lucide-react';
+import { api } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useTrackingSocket } from '../hooks/useTrackingSocket';
 
 const navItems = [
   { to: '/admin', label: 'Overview', icon: LayoutDashboard, end: true },
@@ -34,7 +36,7 @@ const navItems = [
   { to: '/admin/emergencies', label: 'Emergencies & SOS', icon: ShieldAlert },
   { to: '/admin/daily-logs', label: 'Analytics & Reports', icon: FileText },
   { to: '/admin/notifications', label: 'Notifications', icon: Bell },
-  { to: '/admin/maintenance', label: 'Maintenance', icon: Wrench, phase: 'Future' },
+  { to: '/admin/maintenance', label: 'Compliance & Docs', icon: Wrench },
   { to: '/admin/settings', label: 'School Settings', icon: Settings },
 ];
 
@@ -42,6 +44,30 @@ export const AdminLayout: React.FC = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [openSosCount, setOpenSosCount] = useState(0);
+
+  const checkOpenSos = useCallback(async () => {
+    try {
+      const res = await api.get<{ total: number }>('/emergencies', {
+        params: { page: 1, page_size: 1, status: 'OPEN' },
+      });
+      setOpenSosCount(res.data.total || 0);
+    } catch {
+      // ignore transient errors
+    }
+  }, []);
+
+  useEffect(() => {
+    checkOpenSos();
+    const t = window.setInterval(checkOpenSos, 20000);
+    return () => window.clearInterval(t);
+  }, [checkOpenSos]);
+
+  useTrackingSocket(Boolean(user), (msg) => {
+    if (msg.type === 'EMERGENCY_UPDATE') {
+      checkOpenSos();
+    }
+  });
 
   const handleLogout = async () => {
     await logout();
@@ -86,9 +112,9 @@ export const AdminLayout: React.FC = () => {
                 <Icon className="h-4 w-4 shrink-0" />
                 {item.label}
               </span>
-              {item.phase && (
-                <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
-                  {item.phase}
+              {item.to === '/admin/emergencies' && openSosCount > 0 && (
+                <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                  {openSosCount}
                 </span>
               )}
             </NavLink>
@@ -132,6 +158,22 @@ export const AdminLayout: React.FC = () => {
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+          {openSosCount > 0 && (
+            <div className="mb-4 rounded-xl bg-red-600 text-white px-4 py-3 flex items-center justify-between gap-3 shadow-sm">
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                <ShieldAlert className="h-5 w-5 shrink-0" />
+                <span>
+                  {openSosCount} open emergency / SOS incident{openSosCount > 1 ? 's' : ''} requiring acknowledgement.
+                </span>
+              </div>
+              <Link
+                to="/admin/emergencies"
+                className="rounded-lg bg-white text-red-700 px-3 py-1.5 text-xs font-bold hover:bg-red-50 shrink-0"
+              >
+                Open Control Center
+              </Link>
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

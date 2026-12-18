@@ -14,6 +14,7 @@ os.environ.setdefault("JWT_SECRET_KEY", "test-jwt-secret-key-at-least-32-chars-l
 os.environ.setdefault("MONGODB_URI", "mongodb://localhost:27017")
 os.environ.setdefault("MONGODB_DATABASE", "schoolride_test")
 os.environ.setdefault("REDIS_ENABLED", "false")
+os.environ.setdefault("SCHEDULER_ENABLED", "false")
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_DIR))
