@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/playwright-report/
+frontend/test-results/
+frontend/blob-report/
+frontend/playwright/.cache/
+**/.pw-state.json
+*.local
+
+# Env files
+.env
+backend/.env
+frontend/.env
+
+# IDE / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,139 @@
+from enum import Enum
+
+
+class UserRole(str, Enum):
+    SCHOOL_ADMIN = "SCHOOL_ADMIN"
+    DRIVER = "DRIVER"
+    PARENT = "PARENT"
+
+
+class AccountStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    INACTIVE = "INACTIVE"
+    SUSPENDED = "SUSPENDED"
+
+
+class TransportationStatus(str, Enum):
+    REQUIRED = "REQUIRED"
+    NOT_REQUIRED = "NOT_REQUIRED"
+
+
+class GPSSourceType(str, Enum):
+    HARDWARE = "HARDWARE"
+    HARDWARE_DEVICE = "HARDWARE_DEVICE"
+    DRIVER_MOBILE = "DRIVER_MOBILE"
+    SIMULATED = "SIMULATED"
+
+
+class TripType(str, Enum):
+    MORNING_PICKUP = "MORNING_PICKUP"
+    AFTERNOON_DROP = "AFTERNOON_DROP"
+
+
+class TripStatus(str, Enum):
+    SCHEDULED = "SCHEDULED"
+    READY = "READY"
+    IN_PROGRESS = "IN_PROGRESS"
+    PAUSED = "PAUSED"
+    COMPLETED = "COMPLETED"
+    CANCELLED = "CANCELLED"
+    INTERRUPTED = "INTERRUPTED"
+
+
+class AttendanceStatus(str, Enum):
+    EXPECTED = "EXPECTED"
+    BOARDED = "BOARDED"
+    DROPPED_OFF = "DROPPED_OFF"
+    ABSENT = "ABSENT"
+    NOT_BOARDED = "NOT_BOARDED"
+    EXCEPTION = "EXCEPTION"
+
+
+class RouteDeviationStatus(str, Enum):
+    NORMAL = "NORMAL"
+    POSSIBLE_DEVIATION = "POSSIBLE_DEVIATION"
+    DEVIATED = "DEVIATED"
+    RECOVERED = "RECOVERED"
+
+
+class GeofenceEventType(str, Enum):
+    STOP_ARRIVAL = "STOP_ARRIVAL"
+    STOP_DEPARTURE = "STOP_DEPARTURE"
+
+
+class ETAMode(str, Enum):
+    LIVE_GPS = "LIVE_GPS"
+    ROUTING_PROVIDER = "ROUTING_PROVIDER"
+    APPROXIMATE_FALLBACK = "APPROXIMATE_FALLBACK"
+    UNAVAILABLE = "UNAVAILABLE"
+
+
+class NotificationType(str, Enum):
+    TRIP_SCHEDULED = "TRIP_SCHEDULED"
+    TRIP_STARTED = "TRIP_STARTED"
+    BUS_APPROACHING = "BUS_APPROACHING"
+    STUDENT_BOARDED = "STUDENT_BOARDED"
+    STUDENT_DROPPED_OFF = "STUDENT_DROPPED_OFF"
+    STUDENT_ABSENT = "STUDENT_ABSENT"
+    BUS_DELAYED = "BUS_DELAYED"
+    ROUTE_DEVIATION = "ROUTE_DEVIATION"
+    GPS_UNAVAILABLE = "GPS_UNAVAILABLE"
+    TRIP_COMPLETED = "TRIP_COMPLETED"
+    EMERGENCY_SOS = "EMERGENCY_SOS"
+    EMERGENCY_CONCERN = "EMERGENCY_CONCERN"
+
+
+class EmergencyCategory(str, Enum):
+    ACCIDENT = "ACCIDENT"
+    BREAKDOWN = "BREAKDOWN"
+    MEDICAL = "MEDICAL"
+    SECURITY = "SECURITY"
+    DELAY_CONCERN = "DELAY_CONCERN"
+    OTHER = "OTHER"
+
+
+class EmergencySeverity(str, Enum):
+    LOW = "LOW"
+    MEDIUM = "MEDIUM"
+    HIGH = "HIGH"
+    CRITICAL = "CRITICAL"
+
+
+class EmergencyStatus(str, Enum):
+    OPEN = "OPEN"
+    ACKNOWLEDGED = "ACKNOWLEDGED"
+    INVESTIGATING = "INVESTIGATING"
+    RESOLVED = "RESOLVED"
+    CLOSED = "CLOSED"
+
+
+class OperationalStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    INACTIVE = "INACTIVE"
+    MAINTENANCE = "MAINTENANCE"
+
+
+class DriverAvailabilityStatus(str, Enum):
+    AVAILABLE = "AVAILABLE"
+    ASSIGNED = "ASSIGNED"
+    ON_LEAVE = "ON_LEAVE"
+    INACTIVE = "INACTIVE"
+
+
+class RouteType(str, Enum):
+    MORNING_PICKUP = "MORNING_PICKUP"
+    AFTERNOON_DROP = "AFTERNOON_DROP"
+    SPECIAL_ROUTE = "SPECIAL_ROUTE"
+
+
+class StopType(str, Enum):
+    PICKUP = "PICKUP"
+    DROP = "DROP"
+    BOTH = "BOTH"
+    SCHOOL = "SCHOOL"
+    START_POINT = "START_POINT"
+
+
+class AllocationStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    INACTIVE = "INACTIVE"

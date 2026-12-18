@@ -1,0 +1,54 @@
+from datetime import date, datetime
+from typing import List, Optional
+from pydantic import BaseModel, Field
+from app.models.enums import AllocationStatus
+
+
+class AllocationCreate(BaseModel):
+    student_id: str
+    vehicle_id: str
+    morning_route_id: Optional[str] = None
+    morning_stop_id: Optional[str] = None
+    afternoon_route_id: Optional[str] = None
+    afternoon_stop_id: Optional[str] = None
+    effective_date: Optional[date] = None
+
+
+class BulkAllocationCreate(BaseModel):
+    student_ids: List[str] = Field(..., min_length=1)
+    vehicle_id: str
+    morning_route_id: Optional[str] = None
+    morning_stop_id: Optional[str] = None
+    afternoon_route_id: Optional[str] = None
+    afternoon_stop_id: Optional[str] = None
+    effective_date: Optional[date] = None
+
+
+class AllocationUpdate(BaseModel):
+    vehicle_id: Optional[str] = None
+    morning_route_id: Optional[str] = None
+    morning_stop_id: Optional[str] = None
+    afternoon_route_id: Optional[str] = None
+    afternoon_stop_id: Optional[str] = None
+    allocation_status: Optional[AllocationStatus] = None
+    effective_date: Optional[date] = None
+
+
+class AllocationOut(BaseModel):
+    id: str
+    school_id: str
+    student_id: str
+    student_summary: Optional[dict] = None
+    vehicle_id: str
+    vehicle_summary: Optional[dict] = None
+    morning_route_id: Optional[str] = None
+    morning_route_summary: Optional[dict] = None
+    morning_stop_id: Optional[str] = None
+    morning_stop_summary: Optional[dict] = None
+    afternoon_route_id: Optional[str] = None
+    afternoon_route_summary: Optional[dict] = None
+    afternoon_stop_id: Optional[str] = None
+    afternoon_stop_summary: Optional[dict] = None
+    allocation_status: AllocationStatus
+    effective_date: Optional[str] = None
+    created_at: Optional[datetime] = None
