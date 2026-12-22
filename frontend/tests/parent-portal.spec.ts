@@ -21,8 +21,8 @@ test.describe('Parent Portal Live Tracking UI', () => {
     await expect(page.getByText(seed.vehicle_reg)).toBeVisible();
     await expect(page.getByText(seed.driver.name)).toBeVisible();
     await expect(page.getByText('IN_PROGRESS')).toBeVisible();
-    await expect(page.getByText('Morning Pickup')).toBeVisible();
-    await expect(page.getByText('Afternoon Drop-off')).toBeVisible();
+    await expect(page.getByText('Morning Pickup').first()).toBeVisible();
+    await expect(page.getByText('Afternoon Drop-off').first()).toBeVisible();
     await expect(page.locator('.leaflet-container')).toBeVisible();
 
     // Open NotificationBell and mark unread notification read

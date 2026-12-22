@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import asyncio
 import json
 from typing import Optional, Set
@@ -73,11 +74,31 @@ async def tracking_websocket(websocket: WebSocket, token: Optional[str] = Query(
                     "student_id": {"$in": linked_students},
                     "allocation_status": AllocationStatus.ACTIVE.value,
                 },
-                {"vehicle_id": 1},
+                {"vehicle_id": 1, "afternoon_vehicle_id": 1},
             ).to_list(50)
+            base_vids = set()
             for al in allocs:
                 if al.get("vehicle_id"):
                     allowed_vehicle_ids.add(str(al["vehicle_id"]))
+                    base_vids.add(al["vehicle_id"])
+                if al.get("afternoon_vehicle_id"):
+                    allowed_vehicle_ids.add(str(al["afternoon_vehicle_id"]))
+                    base_vids.add(al["afternoon_vehicle_id"])
+            if base_vids:
+                today_str = datetime.now(timezone.utc).date().isoformat()
+                subs = await db.vehicle_substitutions.find(
+                    {
+                        "school_id": user["school_id"],
+                        "original_vehicle_id": {"$in": list(base_vids)},
+                        "active": True,
+                        "start_date": {"$lte": today_str},
+                        "end_date": {"$gte": today_str},
+                    },
+                    {"substitute_vehicle_id": 1},
+                ).to_list(50)
+                for sub in subs:
+                    if sub.get("substitute_vehicle_id"):
+                        allowed_vehicle_ids.add(str(sub["substitute_vehicle_id"]))
 
     await ws_manager.connect(
         websocket=websocket,

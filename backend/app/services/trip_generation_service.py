@@ -162,36 +162,146 @@ async def preview_trips_for_date(school_id: str, target_date: str, force: bool =
     exceptions = []
     today_str = datetime.now(timezone.utc).date().isoformat()
 
+    # Track existing active trips on target_date for double-booking detection
+    existing_trips_for_date = await db.trips.find(
+        {"school_id": sid, "scheduled_date": target_date, "is_active_instance": True},
+        {"_id": 1, "vehicle_id": 1, "driver_id": 1, "route_id": 1, "trip_type": 1, "status": 1},
+    ).to_list(length=500)
+
+    existing_by_key = {
+        (t["vehicle_id"], t["route_id"], t["trip_type"]): t for t in existing_trips_for_date
+    }
+    booked_vehicles_by_type: Dict[str, set] = {}
+    booked_drivers_by_type: Dict[str, set] = {}
+    for t in existing_trips_for_date:
+        tt = t["trip_type"]
+        booked_vehicles_by_type.setdefault(tt, set()).add(t["vehicle_id"])
+        if t.get("driver_id"):
+            booked_drivers_by_type.setdefault(tt, set()).add(t["driver_id"])
+
+    # Pre-check stop counts per route
+    route_stop_counts: Dict[ObjectId, int] = {}
+    if routes_map:
+        async for rs in db.route_stops.aggregate([
+            {"$match": {"school_id": sid, "route_id": {"$in": list(routes_map.keys())}}},
+            {"$group": {"_id": "$route_id", "count": {"$sum": 1}}},
+        ]):
+            route_stop_counts[rs["_id"]] = rs["count"]
+
+    proposed_vehicle_seen: Dict[str, set] = {}
+    proposed_driver_seen: Dict[str, set] = {}
+
     for (v_oid, r_oid, t_type), grp in groups.items():
         veh = vehicles_map.get(v_oid)
         rte = routes_map.get(r_oid)
         drv_oid = (veh or {}).get("assigned_driver_id") or (rte or {}).get("assigned_driver_id")
         drv = drivers_map.get(drv_oid) if drv_oid else None
+        existing = existing_by_key.get((v_oid, r_oid, t_type))
 
         trip_issues: List[str] = []
+        conflict_details: List[dict] = []
         if not veh or veh.get("operational_status") != OperationalStatus.ACTIVE.value:
             trip_issues.append("VEHICLE_UNAVAILABLE")
+            conflict_details.append({
+                "code": "VEHICLE_UNAVAILABLE",
+                "severity": "HIGH",
+                "message": "Assigned vehicle is inactive or under maintenance.",
+                "suggested_resolution": "Substitute an active vehicle with sufficient seating capacity.",
+            })
         if veh and len(grp["eligible_students"]) > int(veh.get("capacity", 0)):
             trip_issues.append("CAPACITY_EXCEEDED")
+            conflict_details.append({
+                "code": "CAPACITY_EXCEEDED",
+                "severity": "HIGH",
+                "message": f"{len(grp['eligible_students'])} students exceed vehicle capacity ({veh.get('capacity', 0)}).",
+                "suggested_resolution": "Assign a larger vehicle or split students across two routes.",
+            })
         if not drv or drv.get("account_status") != AccountStatus.ACTIVE.value or drv.get("availability_status") in (
             DriverAvailabilityStatus.ON_LEAVE.value,
             DriverAvailabilityStatus.INACTIVE.value,
         ):
             trip_issues.append("DRIVER_UNAVAILABLE")
+            conflict_details.append({
+                "code": "DRIVER_UNAVAILABLE",
+                "severity": "HIGH",
+                "message": "No active available driver assigned (driver may be on leave or unassigned).",
+                "suggested_resolution": "Assign an available driver with a valid license.",
+            })
         elif drv.get("license_expiry") and str(drv["license_expiry"])[:10] < today_str:
             trip_issues.append("DRIVER_LICENSE_EXPIRED")
+            conflict_details.append({
+                "code": "DRIVER_LICENSE_EXPIRED",
+                "severity": "HIGH",
+                "message": f"Driver license expired on {str(drv['license_expiry'])[:10]}.",
+                "suggested_resolution": "Assign a replacement driver with a valid license.",
+            })
 
-        existing = await db.trips.find_one(
-            {
-                "school_id": sid,
-                "vehicle_id": v_oid,
-                "route_id": r_oid,
-                "trip_type": t_type,
-                "scheduled_date": target_date,
-                "is_active_instance": True,
-            },
-            {"_id": 1, "status": 1},
-        )
+        if route_stop_counts.get(r_oid, 0) == 0:
+            trip_issues.append("MISSING_ROUTE_STOPS")
+            conflict_details.append({
+                "code": "MISSING_ROUTE_STOPS",
+                "severity": "MEDIUM",
+                "message": "Route has no configured stops.",
+                "suggested_resolution": "Add at least one stop to the route before dispatch.",
+            })
+
+        if not existing:
+            if v_oid in proposed_vehicle_seen.get(t_type, set()) or v_oid in booked_vehicles_by_type.get(t_type, set()):
+                trip_issues.append("VEHICLE_DOUBLE_BOOKED")
+                conflict_details.append({
+                    "code": "VEHICLE_DOUBLE_BOOKED",
+                    "severity": "HIGH",
+                    "message": f"Vehicle is already assigned to another {t_type} trip on {target_date}.",
+                    "suggested_resolution": "Substitute an unbooked active vehicle for this route.",
+                })
+            if drv_oid and (drv_oid in proposed_driver_seen.get(t_type, set()) or drv_oid in booked_drivers_by_type.get(t_type, set())):
+                trip_issues.append("DRIVER_DOUBLE_BOOKED")
+                conflict_details.append({
+                    "code": "DRIVER_DOUBLE_BOOKED",
+                    "severity": "HIGH",
+                    "message": f"Driver is already assigned to another {t_type} trip on {target_date}.",
+                    "suggested_resolution": "Assign an unbooked available driver.",
+                })
+            proposed_vehicle_seen.setdefault(t_type, set()).add(v_oid)
+            if drv_oid:
+                proposed_driver_seen.setdefault(t_type, set()).add(drv_oid)
+
+        recommended_vehicles = []
+        recommended_drivers = []
+        if trip_issues:
+            needed_cap = len(grp["eligible_students"])
+            busy_v = booked_vehicles_by_type.get(t_type, set()) | proposed_vehicle_seen.get(t_type, set())
+            for cand_v in vehicles_map.values():
+                if (
+                    cand_v.get("operational_status") == OperationalStatus.ACTIVE.value
+                    and int(cand_v.get("capacity", 0)) >= needed_cap
+                    and cand_v["_id"] not in busy_v
+                ):
+                    recommended_vehicles.append({
+                        "id": str(cand_v["_id"]),
+                        "registration_number": cand_v.get("registration_number"),
+                        "capacity": cand_v.get("capacity", 0),
+                    })
+                    if len(recommended_vehicles) >= 3:
+                        break
+            busy_d = booked_drivers_by_type.get(t_type, set()) | proposed_driver_seen.get(t_type, set())
+            for cand_d in drivers_map.values():
+                if (
+                    cand_d.get("account_status") == AccountStatus.ACTIVE.value
+                    and cand_d.get("availability_status") not in (
+                        DriverAvailabilityStatus.ON_LEAVE.value,
+                        DriverAvailabilityStatus.INACTIVE.value,
+                    )
+                    and (not cand_d.get("license_expiry") or str(cand_d["license_expiry"])[:10] >= today_str)
+                    and cand_d["_id"] not in busy_d
+                ):
+                    recommended_drivers.append({
+                        "id": str(cand_d["_id"]),
+                        "full_name": cand_d.get("full_name"),
+                        "license_expiry": cand_d.get("license_expiry"),
+                    })
+                    if len(recommended_drivers) >= 3:
+                        break
 
         item = {
             "vehicle_id": str(v_oid),
@@ -208,6 +318,9 @@ async def preview_trips_for_date(school_id: str, target_date: str, force: bool =
             "already_generated": bool(existing),
             "existing_trip_status": existing.get("status") if existing else None,
             "issues": trip_issues,
+            "conflict_details": conflict_details,
+            "recommended_vehicles": recommended_vehicles,
+            "recommended_drivers": recommended_drivers,
             "can_generate": len(trip_issues) == 0 and not existing and len(grp["eligible_students"]) > 0,
             "eligible_students": grp["eligible_students"],
             "excluded_students": grp["excluded_students"],
@@ -226,11 +339,16 @@ async def preview_trips_for_date(school_id: str, target_date: str, force: bool =
     }
 
 
+HARD_BLOCKERS = {"VEHICLE_UNAVAILABLE", "DRIVER_UNAVAILABLE", "DRIVER_LICENSE_EXPIRED"}
+
+
 async def generate_trips_from_assignments(
     school_id: str,
     target_date: str,
     actor: UserMeOut,
     force: bool = False,
+    allow_override: bool = False,
+    override_reason: Optional[str] = None,
 ) -> dict:
     db = get_database()
     sid = ObjectId(school_id)
@@ -253,8 +371,13 @@ async def generate_trips_from_assignments(
         if item["already_generated"]:
             skipped_duplicate += 1
             continue
+        has_hard_blocker = any(code in HARD_BLOCKERS for code in item["issues"])
+        overridden = False
         if not item["can_generate"]:
-            continue
+            if allow_override and not has_hard_blocker and item["driver_id"] and item["eligible_count"] > 0:
+                overridden = True
+            else:
+                continue
 
         v_oid = ObjectId(item["vehicle_id"])
         d_oid = ObjectId(item["driver_id"])
@@ -335,13 +458,19 @@ async def generate_trips_from_assignments(
             await db.trip_attendance.insert_many(attendance_docs, ordered=False)
 
         await record_audit_log(
-            action="TRIP_AUTO_GENERATED",
+            action="TRIP_AUTO_GENERATED_OVERRIDE" if overridden else "TRIP_AUTO_GENERATED",
             entity_type="trip",
             entity_id=str(trip_oid),
             actor_id=actor.id,
             actor_role=actor.role.value,
             school_id=school_id,
-            metadata={"date": target_date, "trip_type": item["trip_type"], "eligible": item["eligible_count"]},
+            metadata={
+                "date": target_date,
+                "trip_type": item["trip_type"],
+                "eligible": item["eligible_count"],
+                "overridden_issues": item["issues"] if overridden else [],
+                "override_reason": override_reason if overridden else None,
+            },
         )
 
     return {

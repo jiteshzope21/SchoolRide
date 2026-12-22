@@ -28,6 +28,8 @@ from app.services.audit_service import record_audit_log
 from app.services.deviation_service import evaluate_route_deviation
 from app.services.eta_service import compute_trip_eta
 from app.services.geofence_service import evaluate_geofences
+from app.services.gps_health_service import classify_vehicle_health, record_device_diagnostic, sync_device_health_alert
+from app.services.safety_service import evaluate_driving_safety
 from app.services.trip_service import ACTIVE_TRIP_STATUSES
 from app.services.websocket_manager import ws_manager
 
@@ -222,6 +224,9 @@ async def ingest_hardware_gps(
     if device.get("status") != "ACTIVE":
         raise ForbiddenException("GPS device is inactive or deactivated")
     if not device.get("api_key_hash") or device["api_key_hash"] != _hash_device_key(device_key):
+        await record_device_diagnostic(
+            db, device["school_id"], device["vehicle_id"], device["device_identifier"], "auth_failure_count"
+        )
         await record_audit_log(
             action="GPS_DEVICE_AUTH_FAILED",
             entity_type="gps_device",
@@ -272,8 +277,10 @@ async def _process_normalized_gps(
 
     # Timestamp freshness & clock-skew protection
     if rec_at > now + timedelta(seconds=60):
+        await record_device_diagnostic(db, sid, v_oid, device_identifier, "invalid_reading_count", now=now)
         raise BadRequestException("GPS timestamp is too far in the future")
     if (now - rec_at).total_seconds() > settings.GPS_MAX_AGE_SECONDS:
+        await record_device_diagnostic(db, sid, v_oid, device_identifier, "invalid_reading_count", now=now)
         raise BadRequestException("GPS event is stale and exceeds maximum allowed age")
 
     # Resolve active trip for this vehicle
@@ -321,6 +328,7 @@ async def _process_normalized_gps(
             {"$set": live_doc},
         )
         if upd_res.matched_count == 0:
+            await record_device_diagnostic(db, sid, v_oid, device_identifier, "duplicate_reading_count", now=now)
             raise ConflictException("Duplicate or out-of-order GPS timestamp")
     else:
         try:
@@ -386,9 +394,31 @@ async def _process_normalized_gps(
         ttl_seconds=max(120, settings.GPS_STALE_LIVE_SECONDS * 2),
     )
 
-    # Active trip intelligence: geofencing, deviation, ETA
+    battery_val = None
+    if isinstance(payload.metadata, dict) and payload.metadata.get("battery_level") is not None:
+        try:
+            battery_val = float(payload.metadata["battery_level"])
+        except (TypeError, ValueError):
+            battery_val = None
+    await record_device_diagnostic(db, sid, v_oid, device_identifier, "accepted", now=now, battery_level=battery_val)
+    h_status, h_reason = classify_vehicle_health(live_doc, None, None, now)
+    await sync_device_health_alert(db, sid, v_oid, h_status, h_reason, now)
+
+    # Active trip intelligence: geofencing, deviation, safety, ETA
     eta_out = None
     deviation_status = None
+    await evaluate_driving_safety(
+        db=db,
+        school_id=sid,
+        vehicle_id=v_oid,
+        trip=trip,
+        driver_id=live_doc["driver_id"],
+        lat=payload.latitude,
+        lng=payload.longitude,
+        speed_kmh=payload.speed,
+        accuracy=payload.accuracy,
+        recorded_at=rec_at,
+    )
     if trip and trip["status"] == TripStatus.IN_PROGRESS.value:
         await evaluate_geofences(db, trip, payload.latitude, payload.longitude, payload.accuracy)
         dev = await evaluate_route_deviation(db, trip, payload.latitude, payload.longitude, payload.accuracy)

@@ -198,4 +198,40 @@ async def ensure_indexes(db: AsyncIOMotorDatabase) -> None:
     )
     await db.emergency_events.create_index([("reported_by_user_id", ASCENDING), ("created_at", DESCENDING)], name="idx_emerg_reporter")
 
+    # 30. Intelligent Operations, Route Optimization, Safety, ETA & GPS Health
+    await db.route_optimization_recommendations.create_index(
+        [("school_id", ASCENDING), ("route_id", ASCENDING), ("created_at", DESCENDING)],
+        name="idx_route_opt_school_route",
+    )
+    await db.driving_safety_events.create_index(
+        [("school_id", ASCENDING), ("status", ASCENDING), ("last_observed_at", DESCENDING)],
+        name="idx_safety_school_status",
+    )
+    await db.driving_safety_events.create_index(
+        [("school_id", ASCENDING), ("vehicle_id", ASCENDING), ("event_type", ASCENDING)],
+        name="idx_safety_vehicle_type",
+    )
+    await db.vehicle_safety_state.create_index(
+        [("school_id", ASCENDING), ("vehicle_id", ASCENDING)],
+        unique=True,
+        name="idx_safety_state_unique",
+    )
+    await db.eta_predictions.create_index(
+        [("school_id", ASCENDING), ("trip_id", ASCENDING)],
+        unique=True,
+        name="idx_eta_pred_trip_unique",
+    )
+    await db.device_health_stats.create_index(
+        [("school_id", ASCENDING), ("vehicle_id", ASCENDING)],
+        name="idx_dev_health_stats_veh",
+    )
+    await db.device_health_events.create_index(
+        [("school_id", ASCENDING), ("vehicle_id", ASCENDING), ("status", ASCENDING)],
+        name="idx_dev_health_events_status",
+    )
+    await db.announcements.create_index(
+        [("school_id", ASCENDING), ("active", ASCENDING), ("created_at", DESCENDING)],
+        name="idx_announcements_school_time",
+    )
+
     logger.info("MongoDB indexes ensured successfully.")

@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import List, Optional
 from pydantic import BaseModel, Field
-from app.models.enums import ETAMode, GeofenceEventType, RouteDeviationStatus, TripStatus
+from app.models.enums import ETAConfidence, ETAMode, GeofenceEventType, RouteDeviationStatus, TripStatus
 
 
 class StopETAOut(BaseModel):
@@ -18,6 +18,9 @@ class TripETAOut(BaseModel):
     trip_id: str
     vehicle_id: str
     eta_mode: ETAMode
+    confidence: ETAConfidence = ETAConfidence.APPROXIMATE_ONLY
+    historical_sample_count: int = 0
+    historical_avg_duration_seconds: Optional[float] = None
     next_stop_id: Optional[str] = None
     next_stop_name: Optional[str] = None
     next_stop_eta_seconds: Optional[float] = None

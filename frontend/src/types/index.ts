@@ -276,6 +276,13 @@ export interface TripETA {
   next_stop_name?: string;
   next_stop_eta_seconds?: number;
   remaining_trip_seconds?: number;
+  stops?: Array<{
+    stop_id: string;
+    stop_name: string;
+    sequence_number: number;
+    eta_seconds?: number;
+    status: string;
+  }>;
   calculated_at: string;
   note?: string;
 }

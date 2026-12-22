@@ -2,8 +2,9 @@ import math
 from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 from app.core.config import get_settings
-from app.models.enums import NotificationType, RouteDeviationStatus
+from app.models.enums import NotificationType, RouteDeviationStatus, SafetyEventType
 from app.services.notification_service import dispatch_background_notification, notify_school_admins
+from app.services.safety_service import _upsert_open_safety_event
 from app.services.trip_service import record_trip_event
 
 
@@ -91,6 +92,20 @@ async def evaluate_route_deviation(
                         f"A vehicle on trip {str(trip['_id'])} deviated {round(dist_m)}m from its planned route.",
                         trip_id=trip["_id"], dedup_prefix=f"trip:{str(trip['_id'])}:deviation",
                     )
+                )
+                await _upsert_open_safety_event(
+                    db=db,
+                    school_id=trip["school_id"],
+                    vehicle_id=trip["vehicle_id"],
+                    trip_id=trip["_id"],
+                    driver_id=trip.get("driver_id"),
+                    event_type=SafetyEventType.ROUTE_DEVIATION,
+                    severity="HIGH",
+                    title="Potential safety event detected: Route Deviation",
+                    explanation=f"Vehicle deviated {round(dist_m)}m from its planned route.",
+                    lat=lat,
+                    lng=lng,
+                    now=now,
                 )
         else:
             if current_status in (RouteDeviationStatus.NORMAL, RouteDeviationStatus.RECOVERED):

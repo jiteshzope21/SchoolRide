@@ -54,6 +54,18 @@ class Settings(BaseSettings):
     NOMINATIM_USER_AGENT: str = "SchoolRide/1.0"
     ROUTING_PROVIDER: str = "osrm"
     OSRM_BASE_URL: str = "https://router.project-osrm.org"
+    VALHALLA_BASE_URL: str = "https://valhalla1.openstreetmap.de"
+    ROUTING_TIMEOUT_SECONDS: float = 3.5
+    ROUTING_CACHE_TTL_SECONDS: int = 1800
+
+    # Driving Safety & GPS Health Thresholds
+    SAFETY_SPEEDING_THRESHOLD_KMH: float = 65.0
+    SAFETY_SPEEDING_CONSECUTIVE_READINGS: int = 3
+    SAFETY_IDLING_THRESHOLD_SECONDS: int = 420
+    SAFETY_OPERATING_START_HOUR: int = 5
+    SAFETY_OPERATING_END_HOUR: int = 20
+    GPS_DEGRADED_ACCURACY_METERS: float = 80.0
+    GPS_OFFLINE_THRESHOLD_SECONDS: int = 300
 
     # FCM (Optional in Phase 1/2)
     FIREBASE_CREDENTIALS_PATH: str = ""

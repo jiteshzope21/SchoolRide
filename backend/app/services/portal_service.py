@@ -221,10 +221,17 @@ async def _get_child_transport_detail(db, sid: ObjectId, st_oid: ObjectId, expos
     school = await db.schools.find_one({"_id": sid}, {"location": 1, "name": 1})
     school_coords = school.get("location", {}).get("coordinates", [77.2090, 28.6139]) if school else [77.2090, 28.6139]
 
-    # Resolve active trip or latest today's trip for this child's vehicle & allocated routes
+    # Resolve active trip or latest today's trip for this child's vehicle(s) (including afternoon_vehicle_id and substitutions)
     today_str = datetime.now(timezone.utc).date().isoformat()
+    vehicle_candidates = [v for v in [alloc.get("vehicle_id"), alloc.get("afternoon_vehicle_id")] if v]
     route_candidates = [r for r in [alloc.get("morning_route_id"), alloc.get("afternoon_route_id")] if r]
-    trip_query: dict = {"school_id": sid, "vehicle_id": alloc["vehicle_id"], "status": {"$in": ACTIVE_TRIP_STATUSES}}
+    vehicle_match = {
+        "$or": [
+            {"vehicle_id": {"$in": vehicle_candidates}},
+            {"substituted_from_vehicle_id": {"$in": vehicle_candidates}},
+        ]
+    }
+    trip_query: dict = {"school_id": sid, **vehicle_match, "status": {"$in": ACTIVE_TRIP_STATUSES}}
     if route_candidates:
         trip_query["route_id"] = {"$in": route_candidates}
 
@@ -232,12 +239,21 @@ async def _get_child_transport_detail(db, sid: ObjectId, st_oid: ObjectId, expos
     latest_trip = active_trip or await db.trips.find_one(
         {
             "school_id": sid,
-            "vehicle_id": alloc["vehicle_id"],
+            **vehicle_match,
             "scheduled_date": today_str,
             **({"route_id": {"$in": route_candidates}} if route_candidates else {}),
         },
         sort=[("updated_at", -1)],
     )
+    if latest_trip and latest_trip.get("vehicle_id") and latest_trip["vehicle_id"] != alloc["vehicle_id"]:
+        trip_veh = await db.vehicles.find_one({"_id": latest_trip["vehicle_id"], "school_id": sid})
+        if trip_veh:
+            veh = trip_veh
+            drv = (
+                await db.drivers.find_one({"_id": trip_veh["assigned_driver_id"], "school_id": sid})
+                if trip_veh.get("assigned_driver_id")
+                else drv
+            )
 
     live_location = None
     eta_out = None

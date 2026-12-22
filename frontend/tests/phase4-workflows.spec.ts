@@ -43,31 +43,36 @@ test.describe('Phase 4 Automation & Self-Service UI Workflows', () => {
     await page.getByRole('button', { name: /Activate Account & Set Password/i }).click();
     await expect(page.getByText('Account Activated')).toBeVisible();
 
-    // 4. Activated parent logs in on mobile viewport and uses self-service tabs
+    // 4. Logout admin cleanly, then activated parent logs in on mobile viewport
+    await page.goto('/admin');
+    await page.getByRole('button', { name: /Sign Out/i }).click();
     await page.setViewportSize({ width: 390, height: 844 });
     await loginAsRole(page, '/login/parent', parentMobile, parentPass);
     await expect(page).toHaveURL(/\/parent/);
     await expect(page.getByText(`Student ${admNo}`).first()).toBeVisible();
 
-    // Mark Not Travelling
-    await page.getByRole('button', { name: 'Not Travelling' }).click();
-    await expect(page.getByText(/Saved travel plan/i)).toBeVisible();
+    // Open Attendance tab & select tomorrow's date to avoid same-day cutoff
+    await page.getByRole('button', { name: /Attendance/i }).click();
+    const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    await page.locator('input[type="date"]').first().fill(tomorrow);
 
-    // Calendar & History tab
-    await page.getByRole('button', { name: /Calendar & History/i }).click();
-    await expect(page.getByText('Submitted Travel Intentions')).toBeVisible();
+    // Mark Not Travelling Today
+    await page.getByRole('button', { name: 'Not Travelling Today' }).click();
+    await expect(page.getByText(/Travel preference updated/i).first()).toBeVisible();
 
-    // Requests & Pickups tab
-    await page.getByRole('button', { name: /Requests & Pickups/i }).click();
-    await page.getByPlaceholder('Subject').fill('Temporary stop change');
-    await page.getByPlaceholder('Describe your request...').fill('Please drop at main gate tomorrow.');
+    // Calendar & History section
+    await expect(page.getByText('Transport Calendar & History')).toBeVisible();
+
+    // Requests & Pickups section
+    await page.getByPlaceholder('Short subject...').fill('Temporary stop change');
+    await page.getByPlaceholder('Details for school transport admin...').fill('Please drop at main gate tomorrow.');
     await page.getByRole('button', { name: /Submit Request/i }).click();
     await expect(page.getByText('Temporary stop change')).toBeVisible();
 
-    await page.getByPlaceholder('Full Name *').fill('Uncle Test');
-    await page.getByPlaceholder('Relationship (e.g. Uncle) *').fill('Uncle');
-    await page.getByPlaceholder('Contact Number *').fill('+919888777666');
-    await page.getByRole('button', { name: /Add Authorized Person/i }).click();
+    await page.getByPlaceholder('Full name of authorized person').fill('Uncle Test');
+    await page.getByPlaceholder('Relationship (e.g. Uncle)').fill('Uncle');
+    await page.getByPlaceholder('Mobile (+91...)').fill('+919888777666');
+    await page.getByRole('button', { name: /Save Pick-up/i }).click();
     await expect(page.getByText('Uncle Test (Uncle)')).toBeVisible();
 
     expect(mon.consoleErrors).toEqual([]);
